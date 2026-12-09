@@ -354,7 +354,7 @@ def assemble_vertical_reel(
         v_chain = "[0:v]"
         filter_v: list[str] = []
 
-        if include_watermark:
+        if include_watermark and (watermark_text.strip() or (logo_path and logo_path.exists())):
             wm_path = work_dir / "watermark.png"
             _create_watermark_overlay_png(wm_path, watermark_text, logo_path)
             final_inputs.extend(["-i", wm_path.name])

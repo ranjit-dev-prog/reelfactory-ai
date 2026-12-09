@@ -1010,7 +1010,7 @@ function StudioWorkspace() {
                       onChange={(e) => setIncludeWatermark(e.target.checked)}
                       className="accent-sky-400"
                     />
-                    Curiosity.exe watermark
+                    Brand watermark (off by default)
                   </label>
                 </div>
               </div>

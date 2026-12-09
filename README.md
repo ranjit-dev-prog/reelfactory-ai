@@ -14,7 +14,7 @@ Optimized for **8 GB RAM laptops with no GPU**.
 3. Generate or edit/approve a 30–45s structured script (`/scripts` or `/studio`)
 4. Generate or import 6 vertical 1080×1920 scene images (`/studio`)
 5. Generate English voiceover MP3 + synchronized word-highlighted subtitles (`/studio`)
-6. Automatically assemble zoom/pan motion, transitions, music, SFX, watermark & subtitles via FFmpeg
+6. Automatically assemble zoom/pan motion, transitions, music, SFX & subtitles via FFmpeg (no default watermark)
 7. Preview and download the finished vertical MP4 (`/studio` and `/library`)
 
 *Phase 9 (5-video sequential batch queue) and automated calendar publishing are intentionally held behind Milestone 1 verification.*

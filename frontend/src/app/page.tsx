@@ -36,7 +36,7 @@ export default function LandingPage() {
     {
       icon: Film,
       title: "5. Automated 1080×1920 FFmpeg Engine",
-      desc: "Render zoom/pan Ken Burns motion, crossfades, ducked audio, and brand watermark into a ready-to-upload 9:16 H.264 30fps MP4.",
+      desc: "Render zoom/pan Ken Burns motion, crossfades, ducked audio, and clean watermark-free visuals into a ready-to-upload 9:16 H.264 30fps MP4.",
     },
     {
       icon: Cpu,

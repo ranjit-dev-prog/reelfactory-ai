@@ -50,6 +50,8 @@ def test_brand_defaults_and_topic_dedup(test_client: TestClient):
     brand_res = test_client.get("/api/brand")
     assert brand_res.status_code == 200
     assert brand_res.json()["brand_name"] == "Curiosity.exe"
+    assert brand_res.json()["watermark_enabled"] is False
+    assert brand_res.json()["watermark_text"] == ""
 
     t1 = test_client.post(
         "/api/topics",
@@ -156,7 +158,7 @@ def test_milestone_1_vertical_mp4_assembly(test_client: TestClient):
             "music_volume": 0.14,
             "sfx_enabled": True,
             "burn_subtitles": True,
-            "include_watermark": True,
+            "include_watermark": False,
         },
     )
     assert job_res.status_code == 200

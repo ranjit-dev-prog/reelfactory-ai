@@ -54,7 +54,7 @@ class BrandSettingsModel(BaseModel):
     brand_name: str = Field(min_length=1, max_length=80)
     positioning: str = Field(min_length=1, max_length=250)
     logo_path: Optional[str] = None
-    watermark_text: str = Field(default="Curiosity.exe", max_length=60)
+    watermark_text: str = Field(default="", max_length=60)
     watermark_enabled: bool = False
     subtitle_style: Literal["bold_highlight", "clean_boxed", "minimal_caption"] = "bold_highlight"
     subtitle_primary_color: str = "#FFFFFF"

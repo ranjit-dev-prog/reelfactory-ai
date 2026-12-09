@@ -248,13 +248,6 @@ def render_pillow_studio_card(
         draw.text((card_left + 48, y_cursor), line, font=body_font, fill=(203, 213, 225))
         y_cursor += 50
 
-    draw.text(
-        (card_left + 48, card_bottom - 72),
-        "CURIOSITY.EXE  //  VISUAL ENGINE",
-        font=meta_font,
-        fill=(148, 163, 184),
-    )
-
     dest_path.parent.mkdir(parents=True, exist_ok=True)
     canvas.convert("RGB").save(dest_path, format="PNG", optimize=True)
     return dest_path
