@@ -1,0 +1,182 @@
+"""Shared SQLite read/serialization helpers and temporary file hygiene."""
+
+from __future__ import annotations
+
+import shutil
+import time
+from pathlib import Path
+from typing import Optional
+
+from app.config import get_settings
+from app.database import db_session, safe_json_loads
+from app.models import (
+    BrandSettingsModel,
+    JobOut,
+    ProjectOut,
+    SceneOut,
+    ScriptStructure,
+)
+
+
+def _storage_url(file_path: Optional[str]) -> Optional[str]:
+    if not file_path:
+        return None
+    settings = get_settings()
+    try:
+        rel = Path(file_path).resolve().relative_to(settings.storage_dir.resolve())
+        return f"/media/{rel.as_posix()}"
+    except Exception:
+        return None
+
+
+def get_brand_settings() -> BrandSettingsModel:
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM brand_settings WHERE id = 1").fetchone()
+    if not row:
+        return BrandSettingsModel(
+            brand_name="Curiosity.exe",
+            positioning="Interesting technology, science, AI and the future.",
+        )
+    return BrandSettingsModel(
+        brand_name=row["brand_name"],
+        positioning=row["positioning"],
+        logo_path=row["logo_path"],
+        watermark_text=row["watermark_text"],
+        watermark_enabled=bool(row["watermark_enabled"]),
+        subtitle_style=row["subtitle_style"],
+        subtitle_primary_color=row["subtitle_primary_color"],
+        subtitle_highlight_color=row["subtitle_highlight_color"],
+        default_voice=row["default_voice"],
+        default_voice_rate=row["default_voice_rate"],
+        default_music_track=row["default_music_track"],
+        outro_text=row["outro_text"],
+        cta_text=row["cta_text"],
+    )
+
+
+def _row_to_project_out(conn, row) -> ProjectOut:
+    pid = row["id"]
+    scene_rows = conn.execute(
+        "SELECT * FROM scenes WHERE project_id = ? ORDER BY scene_index ASC", (pid,)
+    ).fetchall()
+    scenes = [
+        SceneOut(
+            id=s["id"],
+            project_id=s["project_id"],
+            scene_index=s["scene_index"],
+            narration_segment=s["narration_segment"],
+            visual_description=s["visual_description"],
+            image_prompt=s["image_prompt"],
+            camera_movement=s["camera_movement"],
+            visual_style=s["visual_style"],
+            image_path=s["image_path"],
+            image_url=_storage_url(s["image_path"]),
+            image_source=s["image_source"],
+            attribution=s["attribution"],
+            duration_sec=s["duration_sec"],
+        )
+        for s in scene_rows
+    ]
+
+    job_row = conn.execute(
+        "SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 1", (pid,)
+    ).fetchone()
+    latest_job = (
+        JobOut(
+            id=job_row["id"],
+            project_id=job_row["project_id"],
+            job_type=job_row["job_type"],
+            status=job_row["status"],
+            progress=job_row["progress"],
+            current_step=job_row["current_step"],
+            error_message=job_row["error_message"],
+            started_at=job_row["started_at"],
+            completed_at=job_row["completed_at"],
+            created_at=job_row["created_at"],
+        )
+        if job_row
+        else None
+    )
+
+    script_dict = safe_json_loads(row["script_json"], None)
+    script_obj = ScriptStructure(**script_dict) if isinstance(script_dict, dict) else None
+    hashtags = safe_json_loads(row["hashtags_json"], [])
+    if not isinstance(hashtags, list):
+        hashtags = []
+    subtitle_segments = safe_json_loads(row["subtitle_segments_json"], [])
+    if not isinstance(subtitle_segments, list):
+        subtitle_segments = []
+
+    return ProjectOut(
+        id=pid,
+        topic_id=row["topic_id"],
+        title=row["title"],
+        category=row["category"],
+        target_audience=row["target_audience"],
+        status=row["status"],
+        script=script_obj,
+        script_approved=bool(row["script_approved"]),
+        voice_name=row["voice_name"],
+        voice_rate=row["voice_rate"],
+        voiceover_url=_storage_url(row["voiceover_path"]),
+        voiceover_duration_sec=row["voiceover_duration_sec"],
+        music_track=row["music_track"],
+        music_volume=row["music_volume"],
+        sfx_enabled=bool(row["sfx_enabled"]),
+        subtitle_srt_url=_storage_url(row["subtitle_srt_path"]),
+        subtitle_ass_url=_storage_url(row["subtitle_ass_path"]),
+        subtitle_engine=row["subtitle_engine"],
+        subtitle_segments=subtitle_segments,
+        video_url=_storage_url(row["video_path"]),
+        thumbnail_url=_storage_url(row["thumbnail_path"]),
+        video_duration_sec=row["video_duration_sec"],
+        caption_text=row["caption_text"],
+        hashtags=hashtags,
+        error_message=row["error_message"],
+        scenes=scenes,
+        latest_job=latest_job,
+        created_at=row["created_at"],
+        updated_at=row["updated_at"],
+    )
+
+
+def get_project_out(project_id: str) -> Optional[ProjectOut]:
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
+        if not row:
+            return None
+        return _row_to_project_out(conn, row)
+
+
+def list_projects_out(status_filter: Optional[str] = None) -> list[ProjectOut]:
+    with db_session() as conn:
+        if status_filter:
+            rows = conn.execute(
+                "SELECT * FROM projects WHERE status = ? ORDER BY updated_at DESC",
+                (status_filter,),
+            ).fetchall()
+        else:
+            rows = conn.execute(
+                "SELECT * FROM projects ORDER BY updated_at DESC"
+            ).fetchall()
+        return [_row_to_project_out(conn, row) for row in rows]
+
+
+def cleanup_old_temp_files() -> int:
+    """Remove expired temporary working directories older than TEMP_RETENTION_HOURS."""
+    settings = get_settings()
+    cutoff = time.time() - settings.temp_retention_hours * 3600
+    removed = 0
+    if not settings.temp_dir.exists():
+        return 0
+    for child in settings.temp_dir.iterdir():
+        try:
+            if child.stat().st_mtime < cutoff:
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                else:
+                    child.unlink(missing_ok=True)
+                removed += 1
+        except Exception:
+            continue
+    return removed

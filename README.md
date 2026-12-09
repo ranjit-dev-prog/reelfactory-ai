@@ -1,1 +1,73 @@
-# reelfactory-ai
+# ReelFactory AI — Curiosity.exe Vertical Video Studio
+
+Zero-investment, open-source AI-assisted short-video production platform for generating complete **1080×1920 (9:16, H.264, 30 FPS)** Instagram Reels, YouTube Shorts, and Facebook Reels without manual timeline editing.
+
+Optimized for **8 GB RAM laptops with no GPU**.
+
+---
+
+## Current Milestone Status
+
+**Milestone 1 (Complete & Verified):**
+1. Open the SaaS dark-mode dashboard (`/dashboard`)
+2. Enter a custom topic or discover non-duplicate topics (`/topics`)
+3. Generate or edit/approve a 30–45s structured script (`/scripts` or `/studio`)
+4. Generate or import 6 vertical 1080×1920 scene images (`/studio`)
+5. Generate English voiceover MP3 + synchronized word-highlighted subtitles (`/studio`)
+6. Automatically assemble zoom/pan motion, transitions, music, SFX, watermark & subtitles via FFmpeg
+7. Preview and download the finished vertical MP4 (`/studio` and `/library`)
+
+*Phase 9 (5-video sequential batch queue) and automated calendar publishing are intentionally held behind Milestone 1 verification.*
+
+---
+
+## Architecture & Technology Stack
+
+- **Frontend (`frontend/`):** Next.js 15 (App Router), TypeScript, Tailwind CSS, Lucide Icons
+- **Backend (`backend/`):** Python 3.12, FastAPI, Uvicorn, SQLite (`WAL` mode)
+- **Video Engine:** FFmpeg (`imageio-ffmpeg` bundled fallback or system `ffmpeg`), sequential per-scene rendering to keep peak RAM low
+- **Voiceover:** `edge-tts` (free Microsoft Edge neural voices + WordBoundary timestamps) with offline `pyttsx3` Windows SAPI5 fallback
+- **Subtitles:** `faster-whisper` (`tiny.en`, CPU `int8` ~150–300 MB RAM) with WordBoundary & script alignment fallback; exports `.srt` and `.ass`
+- **Image Processing:** Pillow (`1080×1920` smart vertical fitting, EXIF correction, local studio card renderer)
+
+---
+
+## Free-Tier Limitations & Transparency
+
+No paid APIs are mandatory. Every external dependency has an honest free or local alternative:
+
+| Capability | Free / Local Options | Known Free-Tier Limitations |
+|---|---|---|
+| **Topic & Script AI** | Google Gemini Free Tier (`GEMINI_API_KEY`), Local Ollama (`qwen2.5:3b`), or Wikipedia Public API | Gemini free tier is rate-limited (RPM/RPD quotas vary by model/region). Ollama requires ~2–3 GB RAM for 3B quantized models. Wikipedia mode synthesizes factual outlines without creative LLM phrasing. |
+| **Visuals (6 Scenes)** | User image upload (single or 6-file batch), NASA Images API, Wikimedia Commons API, Local Pillow Studio Renderer, optional Hugging Face (`HF_API_TOKEN`) | Free AI image APIs (e.g., Hugging Face Inference) enforce strict monthly credits/rate limits and cold-start queues. Local Pillow Studio & NASA/Wikimedia require zero API keys. |
+| **Voiceover** | `edge-tts` neural voices, offline Windows SAPI5 (`pyttsx3`) | `edge-tts` depends on Microsoft Edge's public online endpoint (no SLA, requires internet). Offline SAPI works without internet with classic OS voices. |
+| **Subtitles** | `faster-whisper` (`tiny.en` `int8` CPU) or TTS WordBoundary timing | First `faster-whisper` run downloads ~75 MB model weights from Hugging Face. |
+
+---
+
+## Installation & Running Locally (Windows PowerShell)
+
+### 1. Backend Setup
+```powershell
+cd backend
+python -m venv .venv
+.\.venv\Scripts\pip.exe install -r requirements.txt
+copy ..\.env.example .env
+.\.venv\Scripts\uvicorn.exe app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+### 2. Frontend Setup
+```powershell
+cd frontend
+npm.cmd install
+copy .env.local.example .env.local
+npm.cmd run dev
+```
+
+Open **http://localhost:3000** in your browser.
+
+### 3. Running Automated Tests
+```powershell
+cd backend
+.\.venv\Scripts\python.exe -m pytest -v
+```

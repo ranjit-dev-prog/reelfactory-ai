@@ -1,0 +1,212 @@
+"""Short-form vertical video script generator (30-45 seconds, simple English, fact-grounded)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any, Optional
+
+from app.config import get_settings
+from app.models import ScriptStructure
+from app.services.ai_provider import (
+    AIProviderError,
+    fetch_wikipedia_facts,
+    generate_json_with_gemini,
+    generate_json_with_ollama,
+    probe_ollama,
+)
+
+
+def estimate_narration_seconds(text: str, words_per_sec: float = 2.45) -> float:
+    words = len(re.findall(r"\b\w+\b", text))
+    return round(max(1.0, words / words_per_sec), 1)
+
+
+def build_hashtags(category: str, topic_title: str) -> list[str]:
+    base = ["#CuriosityExe", "#TechFacts", "#ScienceShorts", "#DidYouKnow", "#LearnOnShorts"]
+    cat_tag = "#" + re.sub(r"[^A-Za-z0-9]", "", category)
+    words = [re.sub(r"[^A-Za-z0-9]", "", w) for w in topic_title.split() if len(w) > 3]
+    topic_tags = [f"#{w.capitalize()}" for w in words[:3] if w]
+    combined: list[str] = []
+    for tag in [cat_tag, *topic_tags, *base]:
+        if tag != "#" and tag not in combined:
+            combined.append(tag)
+    return combined[:8]
+
+
+def _normalize_script_dict(
+    data: dict[str, Any], topic_title: str, category: str, cta_default: str, engine: str
+) -> ScriptStructure:
+    hook = str(data.get("hook_3s") or "").strip()
+    intro = str(data.get("intro_5s") or "").strip()
+    body = str(data.get("main_body") or "").strip()
+    ending = str(data.get("ending") or "").strip()
+    cta = str(data.get("cta") or cta_default).strip()
+    factual_notes = str(
+        data.get("factual_notes")
+        or "Verified core concepts; speculative future possibilities are clearly labeled."
+    ).strip()
+
+    full_parts = [p for p in (hook, intro, body, ending, cta) if p]
+    full_narration = " ".join(full_parts)
+    word_count = len(re.findall(r"\b\w+\b", full_narration))
+    est_sec = estimate_narration_seconds(full_narration)
+
+    caption = str(data.get("caption_text") or f"{topic_title} — explained in under 45 seconds.").strip()
+    hashtags = data.get("hashtags")
+    if not isinstance(hashtags, list) or not hashtags:
+        hashtags = build_hashtags(category, topic_title)
+    else:
+        hashtags = [str(h if str(h).startswith("#") else f"#{h}") for h in hashtags[:10]]
+
+    return ScriptStructure(
+        hook_3s=hook,
+        intro_5s=intro,
+        main_body=body,
+        ending=ending,
+        cta=cta,
+        full_narration=full_narration,
+        word_count=word_count,
+        estimated_duration_sec=est_sec,
+        factual_notes=factual_notes,
+        engine_used=engine,
+        caption_text=caption,
+        hashtags=hashtags,
+    )
+
+
+def _split_sentences(text: str) -> list[str]:
+    raw = re.split(r"(?<=[.!?])\s+", text.strip())
+    return [s.strip() for s in raw if len(s.strip()) > 15]
+
+
+async def _synthesize_from_wikipedia(
+    topic_title: str,
+    category: str,
+    cta_text: str,
+    target_duration_sec: int,
+) -> ScriptStructure:
+    articles = await fetch_wikipedia_facts(topic_title, limit=2)
+    if not articles:
+        raise AIProviderError(
+            f"No Wikipedia article summary found for '{topic_title}'. "
+            "Configure GEMINI_API_KEY, run local Ollama, or write/edit the script manually."
+        )
+    primary = articles[0]
+    sentences = _split_sentences(primary["extract"])
+    if len(sentences) < 2 and len(articles) > 1:
+        sentences.extend(_split_sentences(articles[1]["extract"]))
+
+    subject = primary["title"]
+    hook = f"Here is why {subject} changes how we look at {category.lower()}."
+    intro = sentences[0] if sentences else f"{subject} is one of the most fascinating topics in {category}."
+
+    # Aim for ~75-100 words total for a 30-45s narration at ~2.45 words/sec
+    target_total_words = int(target_duration_sec * 2.4)
+    used_words = len((hook + " " + intro + " " + cta_text).split())
+    body_sentences: list[str] = []
+    for s in sentences[1:]:
+        if used_words >= target_total_words - 16:
+            break
+        body_sentences.append(s)
+        used_words += len(s.split())
+
+    main_body = " ".join(body_sentences) if body_sentences else (
+        f"Researchers study {subject} because its real-world behavior challenges conventional assumptions."
+    )
+    ending = (
+        f"What started as a niche discovery around {subject} now shapes real research and future technology."
+    )
+    source_url = primary.get("url") or "Wikipedia"
+    factual_notes = (
+        f"Grounded directly in Wikipedia summary for '{subject}' ({source_url}). "
+        "Review and customize tone or add Gemini/Ollama for richer storytelling."
+    )
+    return _normalize_script_dict(
+        {
+            "hook_3s": hook,
+            "intro_5s": intro,
+            "main_body": main_body,
+            "ending": ending,
+            "cta": cta_text,
+            "factual_notes": factual_notes,
+            "caption_text": f"{subject}: {intro[:140]}",
+            "hashtags": build_hashtags(category, subject),
+        },
+        topic_title=topic_title,
+        category=category,
+        cta_default=cta_text,
+        engine="wikipedia_fact_synthesizer",
+    )
+
+
+async def generate_script(
+    topic_title: str,
+    category: str,
+    target_duration_sec: int = 38,
+    cta_text: str = "Follow Curiosity.exe for daily discoveries in AI, science, and the future.",
+    provider: str = "auto",
+    tone_notes: Optional[str] = None,
+) -> ScriptStructure:
+    settings = get_settings()
+    word_budget = int(target_duration_sec * 2.45)
+
+    system_instruction = (
+        "You are a senior short-form documentary writer for Curiosity.exe. "
+        "Write spoken narration scripts in clear, simple English suitable for a global audience. "
+        "Never sound robotic. Never fabricate statistics, dates, or quotes. "
+        "If an idea is speculative or an open scientific question, explicitly frame it as a possibility or hypothesis. "
+        "Return strict JSON only."
+    )
+    prompt = f"""Write an original vertical short-video script about: "{topic_title}"
+Category: {category}
+Target spoken duration: {target_duration_sec} seconds (approximately {word_budget} total spoken words across all 5 parts).
+{f'Additional tone/focus notes: {tone_notes}' if tone_notes else ''}
+
+Required 5-part structure:
+1. "hook_3s": First 3 seconds (8-12 words). An immediate, natural curiosity hook.
+2. "intro_5s": Next 5 seconds (12-18 words). Clearly introduce the subject.
+3. "main_body": Main explanation (45-65 words). Interesting, concrete, easy-to-follow explanation without jargon overload.
+4. "ending": Memorable conclusion (10-18 words).
+5. "cta": Natural call to action ending with "{cta_text}" (8-15 words).
+
+Also include:
+- "factual_notes": Brief note distinguishing verified facts from any open speculation.
+- "caption_text": Social media caption (max 200 chars) for Reels/Shorts.
+- "hashtags": Array of 6-8 relevant hashtags starting with #.
+
+Return ONLY a JSON object with those exact keys.
+"""
+
+    if provider == "gemini":
+        data, engine = await generate_json_with_gemini(prompt, system_instruction)
+        return _normalize_script_dict(data, topic_title, category, cta_text, engine)
+
+    if provider == "ollama":
+        data, engine = await generate_json_with_ollama(prompt, system_instruction)
+        return _normalize_script_dict(data, topic_title, category, cta_text, engine)
+
+    if provider == "wikipedia":
+        return await _synthesize_from_wikipedia(topic_title, category, cta_text, target_duration_sec)
+
+    # Auto waterfall: Gemini -> Local Ollama -> Wikipedia Fact Synthesizer
+    errors: list[str] = []
+    if settings.gemini_api_key:
+        try:
+            data, engine = await generate_json_with_gemini(prompt, system_instruction)
+            return _normalize_script_dict(data, topic_title, category, cta_text, engine)
+        except AIProviderError as exc:
+            errors.append(str(exc))
+
+    reachable, _ = await probe_ollama()
+    if reachable:
+        try:
+            data, engine = await generate_json_with_ollama(prompt, system_instruction)
+            return _normalize_script_dict(data, topic_title, category, cta_text, engine)
+        except AIProviderError as exc:
+            errors.append(str(exc))
+
+    try:
+        return await _synthesize_from_wikipedia(topic_title, category, cta_text, target_duration_sec)
+    except AIProviderError as exc:
+        errors.append(str(exc))
+        raise AIProviderError(" | ".join(errors)) from exc
