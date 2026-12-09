@@ -1,10 +1,39 @@
-export const API_BASE =
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000";
+const DEFAULT_API_BASE = (
+  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000"
+).replace(/\/+$/, "");
+
+const API_BASE_STORAGE_KEY = "reelfactory_api_base";
+
+export const API_BASE = DEFAULT_API_BASE;
+
+export function getApiBase(): string {
+  if (typeof window !== "undefined") {
+    try {
+      const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
+      if (saved && saved.trim()) {
+        return saved.trim().replace(/\/+$/, "");
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return DEFAULT_API_BASE;
+}
+
+export function setApiBase(url: string): void {
+  if (typeof window === "undefined") return;
+  const cleaned = url.trim().replace(/\/+$/, "");
+  if (cleaned) {
+    window.localStorage.setItem(API_BASE_STORAGE_KEY, cleaned);
+  } else {
+    window.localStorage.removeItem(API_BASE_STORAGE_KEY);
+  }
+}
 
 export function mediaUrl(path?: string | null): string | null {
   if (!path) return null;
   if (path.startsWith("http://") || path.startsWith("https://")) return path;
-  return `${API_BASE}${path}`;
+  return `${getApiBase()}${path}`;
 }
 
 export interface FreeTierNotice {
@@ -154,16 +183,33 @@ export const TOPIC_CATEGORIES = [
 ];
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
-  const res = await fetch(`${API_BASE}/api${path}`, {
-    ...options,
-    headers: {
-      ...(options?.body instanceof FormData
-        ? {}
-        : { "Content-Type": "application/json" }),
-      ...(options?.headers || {}),
-    },
-    cache: "no-store",
-  });
+  const base = getApiBase();
+  let res: Response;
+  try {
+    res = await fetch(`${base}/api${path}`, {
+      ...options,
+      headers: {
+        ...(options?.body instanceof FormData
+          ? {}
+          : { "Content-Type": "application/json" }),
+        ...(options?.headers || {}),
+      },
+      cache: "no-store",
+    });
+  } catch (err) {
+    if (
+      typeof window !== "undefined" &&
+      window.location.protocol === "https:" &&
+      base.startsWith("http://")
+    ) {
+      throw new Error(
+        `Cannot connect from HTTPS site to insecure backend (${base}). Open http://localhost:3000 for local use, or set an HTTPS backend URL in Settings.`
+      );
+    }
+    throw new Error(
+      err instanceof Error ? `${err.message} (Backend: ${base})` : `Cannot reach backend API at ${base}.`
+    );
+  }
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
     try {
@@ -343,5 +389,5 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getJob: (projectId: string) => request<JobStatus | null>(`/projects/${projectId}/job`),
-  downloadUrl: (projectId: string) => `${API_BASE}/api/projects/${projectId}/download`,
+  downloadUrl: (projectId: string) => `${getApiBase()}/api/projects/${projectId}/download`,
 };

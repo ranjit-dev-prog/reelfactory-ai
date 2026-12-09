@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Clapperboard, Download, Film, RefreshCw, Trash2 } from "lucide-react";
+import { AlertTriangle, Clapperboard, Download, Film, RefreshCw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { api, mediaUrl, Project } from "@/lib/api";
 
@@ -10,14 +10,18 @@ export default function LibraryPage() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [activePreview, setActivePreview] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   async function load() {
     setLoading(true);
+    setError(null);
     try {
       const list = await api.listProjects();
       setProjects(list);
       const firstCompleted = list.find((p) => p.video_url) || list[0] || null;
       setActivePreview(firstCompleted);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to load video library.");
     } finally {
       setLoading(false);
     }
@@ -47,6 +51,12 @@ export default function LibraryPage() {
         </Link>
       }
     >
+      {error && (
+        <div className="mb-5 flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <span>{error}</span>
+        </div>
+      )}
       {loading ? (
         <div className="py-12 text-sm text-slate-400">Loading library...</div>
       ) : projects.length === 0 ? (

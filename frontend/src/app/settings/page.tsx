@@ -1,17 +1,39 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { CheckCircle2, Shield, Trash2, XCircle } from "lucide-react";
+import { AlertTriangle, CheckCircle2, Globe, Shield, Trash2, XCircle } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { api, SystemStatus } from "@/lib/api";
+import { api, getApiBase, setApiBase, SystemStatus } from "@/lib/api";
 
 export default function SettingsPage() {
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [cleanupMsg, setCleanupMsg] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [backendUrlInput, setBackendUrlInput] = useState("");
+  const [savedUrlMsg, setSavedUrlMsg] = useState<string | null>(null);
+
+  function loadStatus() {
+    setError(null);
+    setStatus(null);
+    api
+      .getSystemStatus()
+      .then(setStatus)
+      .catch((err) =>
+        setError(err instanceof Error ? err.message : "Failed to connect to backend API.")
+      );
+  }
 
   useEffect(() => {
-    api.getSystemStatus().then(setStatus).catch(() => {});
+    setBackendUrlInput(getApiBase());
+    loadStatus();
   }, []);
+
+  function handleSaveBackendUrl(e: React.FormEvent) {
+    e.preventDefault();
+    setApiBase(backendUrlInput);
+    setSavedUrlMsg(`Backend URL updated to ${getApiBase()}.`);
+    loadStatus();
+  }
 
   async function handleCleanup() {
     const res = await api.runCleanup();
@@ -21,11 +43,45 @@ export default function SettingsPage() {
   return (
     <AppShell
       title="Account & Engine Settings"
-      subtitle="Runtime diagnostics, environment variable status, and free-tier limitations."
+      subtitle="Backend API connection, runtime diagnostics, and free-tier limitations."
     >
-      {!status ? (
+      <section className="mb-6 max-w-4xl rounded-xl border border-panelBorder bg-panel p-5">
+        <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+          <Globe className="h-4 w-4 text-sky-400" />
+          Backend API Endpoint
+        </h2>
+        <p className="mt-1 text-xs text-slate-400">
+          Point this UI to your deployed HTTPS FastAPI backend (e.g. Railway / Render) or{" "}
+          <code>http://127.0.0.1:8000</code> when running locally on <code>http://localhost:3000</code>.
+        </p>
+        <form onSubmit={handleSaveBackendUrl} className="mt-3 flex flex-wrap gap-2">
+          <input
+            type="url"
+            value={backendUrlInput}
+            onChange={(e) => setBackendUrlInput(e.target.value)}
+            placeholder="https://your-backend-host.up.railway.app"
+            className="min-w-[260px] flex-1 rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-xs text-white"
+          />
+          <button
+            type="submit"
+            className="rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+          >
+            Save &amp; Test Connection
+          </button>
+        </form>
+        {savedUrlMsg && <div className="mt-2 text-xs text-emerald-300">{savedUrlMsg}</div>}
+      </section>
+
+      {error && (
+        <div className="mb-6 flex max-w-4xl items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {!status && !error ? (
         <div className="py-12 text-sm text-slate-400">Checking backend diagnostics...</div>
-      ) : (
+      ) : !status ? null : (
         <div className="space-y-6 max-w-4xl">
           <section className="rounded-xl border border-panelBorder bg-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
