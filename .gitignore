@@ -3,6 +3,7 @@
 .env.local
 backend/.env
 frontend/.env.local
+.netlify
 
 # Python
 __pycache__/
