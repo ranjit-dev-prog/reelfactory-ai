@@ -177,6 +177,11 @@ def serve_media(file_path: str) -> FileResponse:
     return FileResponse(path=str(candidate))
 
 
+@app.get("/")
+def root():
+    return {"service": "ReelFactory AI API", "status": "ok", "health": "/health"}
+
+
 @app.get("/health")
 def health():
     s = get_settings()
