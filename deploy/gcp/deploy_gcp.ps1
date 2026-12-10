@@ -5,6 +5,7 @@ param(
     [string]$FrontendOrigin = $(if ($env:FRONTEND_ORIGIN) { $env:FRONTEND_ORIGIN } else { "https://reelfactory-ai.netlify.app" }),
     [string]$OllamaModel = $(if ($env:OLLAMA_MODEL) { $env:OLLAMA_MODEL } else { "qwen2.5:3b" }),
     [string]$DatabaseUrl = $env:DATABASE_URL,
+    [switch]$ZeroCost,
     [switch]$SkipCloudSql,
     [switch]$WithOllamaVm,
     [switch]$AutoApprove
@@ -12,6 +13,20 @@ param(
 
 $ErrorActionPreference = "Stop"
 $env:CLOUDSDK_METRICS_ENVIRONMENT = "datacloud.antigravity"
+
+if ($ZeroCost) {
+    $SkipCloudSql = $true
+    $WithOllamaVm = $false
+    $AllowedFreeRegions = @("us-central1", "us-west1", "us-east1")
+    if ($AllowedFreeRegions -notcontains $Region) {
+        Write-Warning "Switching region from '$Region' to 'us-central1' to stay inside GCP Always Free Storage/Cloud Run tier."
+        $Region = "us-central1"
+    }
+}
+
+$CloudRunCpu = if ($ZeroCost) { "1" } else { "2" }
+$CloudRunMem = if ($ZeroCost) { "2Gi" } else { "4Gi" }
+$CloudRunMaxInstances = if ($ZeroCost) { "2" } else { "4" }
 
 if (-not (Get-Command gcloud -ErrorAction SilentlyContinue)) {
     throw "Google Cloud SDK (gcloud) is not installed on PATH. Install from https://cloud.google.com/sdk/docs/install and run 'gcloud init'."
@@ -36,17 +51,17 @@ $VpcConnector = "reelfactory-vpc-conn"
 $OllamaVm = "reelfactory-ollama-vm"
 
 Write-Host "==> Planned GCP Resources & Estimated Monthly Cost (Project: $ProjectId, Region: $Region)"
-Write-Host "  - Cloud Run ($ServiceName, 4Gi / 2 vCPU, min-instances=0 scale-to-zero): ~`$0-`$15/mo"
-Write-Host "  - Private GCS Bucket (gs://$GcsBucket) + Cloud Tasks + Secret Manager + Artifact Registry: ~`$0-`$3/mo"
+Write-Host "  - Cloud Run ($ServiceName, $CloudRunMem / $CloudRunCpu vCPU, min-instances=0 scale-to-zero): `$(if ($ZeroCost) { "`$0/mo within Always Free (50 compute-hrs & 2M req/mo)" } else { "~`$0-`$15/mo" })"
+Write-Host "  - Private GCS Bucket (gs://$GcsBucket, 5 GB Always Free in $Region) + Cloud Tasks (1M ops/mo free) + Secret Manager (<=5 secrets free): `$0/mo within free tier"
 if (-not $SkipCloudSql) {
     Write-Host "  - Cloud SQL Postgres 16 ($SqlInstance, db-f1-micro, always-on): ~`$9-`$12/mo"
 } else {
-    Write-Host "  - Cloud SQL: SKIPPED (using provided -DatabaseUrl)"
+    Write-Host "  - Cloud SQL: SKIPPED (`$0/mo using external Neon/Supabase Postgres free tier)"
 }
 if ($WithOllamaVm) {
     Write-Host "  - Private GCE Ollama VM ($OllamaVm, e2-standard-4, always-on): ~`$97/mo"
 } else {
-    Write-Host "  - Private GCE Ollama VM: SKIPPED (pass -WithOllamaVm to provision)"
+    Write-Host "  - Private GCE Ollama VM: SKIPPED (`$0/mo - using Gemini Free Tier / Wikimedia)"
 }
 
 if (-not $AutoApprove) {
@@ -220,15 +235,17 @@ $DeployArgs = @(
     "--region=$Region",
     "--platform=managed",
     "--allow-unauthenticated",
-    "--memory=4Gi",
-    "--cpu=2",
+    "--memory=$CloudRunMem",
+    "--cpu=$CloudRunCpu",
     "--timeout=900",
-    "--no-cpu-throttling",
     "--min-instances=0",
-    "--max-instances=4",
+    "--max-instances=$CloudRunMaxInstances",
     "--set-env-vars=$EnvList",
     "--set-secrets=$SecretBindings"
 ) + $SqlArgs + $VpcArgs
+if (-not $ZeroCost) {
+    $DeployArgs += "--no-cpu-throttling"
+}
 
 & gcloud @DeployArgs
 $ServiceUrl = (gcloud run services describe $ServiceName --region="$Region" --format="value(status.url)").Trim()

@@ -95,8 +95,11 @@ To run backend, PostgreSQL, media storage, and Ollama remotely in GCP (connectin
 gcloud init
 gcloud auth application-default login
 
-# 2. Deploy Cloud Run + Cloud SQL Postgres 16 + Private GCS Bucket + Cloud Tasks + Secret Manager (Ollama VM opt-in via -WithOllamaVm)
-.\deploy\gcp\deploy_gcp.ps1 -ProjectId "<YOUR_GCP_PROJECT_ID>" -Region "us-central1"
+# 2A. Recommended $0/mo Always-Free Stack (free Neon/Supabase Postgres + GCP Always Free Cloud Run/GCS/Tasks):
+.\deploy\gcp\deploy_gcp.ps1 -ProjectId "<YOUR_GCP_PROJECT_ID>" -ZeroCost -DatabaseUrl "<FREE_POSTGRES_URL>"
+
+# 2B. Or full managed Cloud SQL Stack (~$9-$12/mo Cloud SQL db-f1-micro; Ollama VM opt-in via -WithOllamaVm):
+# .\deploy\gcp\deploy_gcp.ps1 -ProjectId "<YOUR_GCP_PROJECT_ID>" -Region "us-central1"
 
 # 3. Migrate existing local SQLite rows & media files into Cloud SQL + GCS non-destructively
 cd backend

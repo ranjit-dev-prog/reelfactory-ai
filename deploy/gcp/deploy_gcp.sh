@@ -26,7 +26,28 @@ OLLAMA_MODEL="${OLLAMA_MODEL:-qwen2.5:3b}"
 DEPLOY_CLOUD_SQL="${DEPLOY_CLOUD_SQL:-true}"
 # Ollama VM stays OPT-IN (false by default) to avoid unintended ~$97/mo compute charges.
 DEPLOY_OLLAMA_VM="${DEPLOY_OLLAMA_VM:-false}"
+ZERO_COST="${ZERO_COST:-false}"
 AUTO_APPROVE="${AUTO_APPROVE:-false}"
+
+if [[ "${ZERO_COST}" == "true" ]]; then
+  DEPLOY_CLOUD_SQL="false"
+  DEPLOY_OLLAMA_VM="false"
+  if [[ "${REGION}" != "us-central1" && "${REGION}" != "us-west1" && "${REGION}" != "us-east1" ]]; then
+    echo "NOTE: Switching region from '${REGION}' to 'us-central1' for GCP Always Free tier."
+    REGION="us-central1"
+  fi
+fi
+
+CLOUD_RUN_CPU="2"
+CLOUD_RUN_MEM="4Gi"
+CLOUD_RUN_MAX="4"
+CPU_THROTTLE_FLAG=("--no-cpu-throttling")
+if [[ "${ZERO_COST}" == "true" ]]; then
+  CLOUD_RUN_CPU="1"
+  CLOUD_RUN_MEM="2Gi"
+  CLOUD_RUN_MAX="2"
+  CPU_THROTTLE_FLAG=("--cpu-throttling")
+fi
 
 if [[ -z "${PROJECT_ID}" ]]; then
   echo "ERROR: GCP_PROJECT_ID is empty. Run 'export GCP_PROJECT_ID=your-project-id' first." >&2
@@ -225,12 +246,12 @@ gcloud run deploy "${SERVICE_NAME}" \
   --region="${REGION}" \
   --platform=managed \
   --allow-unauthenticated \
-  --memory=4Gi \
-  --cpu=2 \
+  --memory="${CLOUD_RUN_MEM}" \
+  --cpu="${CLOUD_RUN_CPU}" \
   --timeout=900 \
-  --no-cpu-throttling \
+  "${CPU_THROTTLE_FLAG[@]}" \
   --min-instances=0 \
-  --max-instances=4 \
+  --max-instances="${CLOUD_RUN_MAX}" \
   "${SQL_FLAG[@]}" \
   "${VPC_FLAG[@]}" \
   --set-env-vars="ENVIRONMENT=production,REQUIRE_USER_AUTH=true,QUEUE_MODE=cloud_tasks,GCS_BUCKET=${GCS_BUCKET},GCP_PROJECT_ID=${PROJECT_ID},GCP_REGION=${REGION},CLOUD_TASKS_QUEUE=${TASKS_QUEUE},FRONTEND_ORIGIN=${FRONTEND_ORIGIN},OLLAMA_BASE_URL=${OLLAMA_BASE_URL},OLLAMA_MODEL=${OLLAMA_MODEL},SERVICE_ACCOUNT_EMAIL=${RUNTIME_SA},LOG_LEVEL=INFO" \
