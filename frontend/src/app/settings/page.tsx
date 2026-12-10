@@ -19,6 +19,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import {
   api,
+  AuditLogEntry,
   AuthUser,
   getApiBase,
   getApiToken,
@@ -27,15 +28,22 @@ import {
   setApiToken,
   SystemStatus,
 } from "@/lib/api";
+import { useSaaS } from "@/components/SaaSProvider";
 
 export default function SettingsPage() {
+  const { notify } = useSaaS();
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [ollamaHealth, setOllamaHealth] = useState<OllamaHealth | null>(null);
   const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [adminUsers, setAdminUsers] = useState<AuthUser[]>([]);
+  const [auditLogs, setAuditLogs] = useState<AuditLogEntry[]>([]);
   const [authMode, setAuthMode] = useState<"login" | "register">("login");
   const [authName, setAuthName] = useState("");
   const [authEmail, setAuthEmail] = useState("");
   const [authPassword, setAuthPassword] = useState("");
+  const [curPassword, setCurPassword] = useState("");
+  const [nextPassword, setNextPassword] = useState("");
+  const [pwBusy, setPwBusy] = useState(false);
   const [authBusy, setAuthBusy] = useState(false);
   const [cleanupMsg, setCleanupMsg] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -51,7 +59,24 @@ export default function SettingsPage() {
     setStatus(null);
     api
       .getAuthStatus()
-      .then((a) => setAuthUser(a.user || null))
+      .then((a) => {
+        const u = a.user || null;
+        setAuthUser(u);
+        if (u?.role === "admin") {
+          Promise.all([api.listUsersAdmin(), api.listAuditLogsAdmin()])
+            .then(([uList, logs]) => {
+              setAdminUsers(uList);
+              setAuditLogs(logs);
+            })
+            .catch(() => {
+              setAdminUsers([]);
+              setAuditLogs([]);
+            });
+        } else {
+          setAdminUsers([]);
+          setAuditLogs([]);
+        }
+      })
       .catch(() => setAuthUser(null));
     api
       .getSystemStatus()
@@ -139,6 +164,38 @@ export default function SettingsPage() {
     }
   }
 
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault();
+    setPwBusy(true);
+    setError(null);
+    try {
+      const res = await api.changePassword({
+        current_password: curPassword,
+        new_password: nextPassword,
+      });
+      setApiToken(res.access_token);
+      setCurPassword("");
+      setNextPassword("");
+      notify({ type: "success", title: "Password updated", description: "Active sessions have been rotated." });
+      loadStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Password change failed.");
+    } finally {
+      setPwBusy(false);
+    }
+  }
+
+  async function handleToggleRole(targetUser: AuthUser) {
+    const newRole = targetUser.role === "admin" ? "creator" : "admin";
+    try {
+      await api.updateUserRole(targetUser.id, newRole);
+      notify({ type: "success", title: "Role updated", description: `${targetUser.email} -> ${newRole}` });
+      loadStatus();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Role update failed.");
+    }
+  }
+
   async function handleLogout() {
     setError(null);
     try {
@@ -164,8 +221,7 @@ export default function SettingsPage() {
           Backend API Endpoint &amp; Authentication
         </h2>
         <p className="mt-1 text-xs text-slate-400">
-          Point this UI to your deployed HTTPS FastAPI backend or{" "}
-          <code>http://127.0.0.1:8000</code> when running locally on <code>http://localhost:3000</code>.
+          Configured via <code>NEXT_PUBLIC_API_BASE_URL</code> or optional browser endpoint override for testing Cloud Run / reverse-proxied APIs.
         </p>
         <form onSubmit={handleSaveBackendUrl} className="mt-3 grid gap-2 sm:grid-cols-12">
           <input
@@ -181,7 +237,7 @@ export default function SettingsPage() {
               type="password"
               value={apiTokenInput}
               onChange={(e) => setApiTokenInput(e.target.value)}
-              placeholder="Optional Bearer API_AUTH_TOKEN"
+              placeholder="Optional workspace Bearer token"
               className="w-full rounded-lg border border-slate-700 bg-obsidian pl-8 pr-3 py-2 text-xs text-white placeholder-slate-500"
             />
           </div>
@@ -220,18 +276,46 @@ export default function SettingsPage() {
           </div>
         </div>
         {authUser ? (
-          <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
-            <div>
-              Signed in as <strong>{authUser.name}</strong> ({authUser.email}) • Role: {authUser.role}
+          <div className="mt-3 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
+              <div>
+                Signed in as <strong>{authUser.name}</strong> ({authUser.email}) • Role: <span className="uppercase font-semibold">{authUser.role}</span>
+              </div>
+              <button
+                type="button"
+                onClick={handleLogout}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-slate-700 bg-obsidian px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                Sign Out
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 bg-obsidian px-3 py-1.5 text-xs text-slate-200 hover:bg-slate-800"
-            >
-              <LogOut className="h-3.5 w-3.5" />
-              Sign Out
-            </button>
+            <form onSubmit={handleChangePassword} className="grid gap-2 sm:grid-cols-12">
+              <input
+                type="password"
+                required
+                value={curPassword}
+                onChange={(e) => setCurPassword(e.target.value)}
+                placeholder="Current password"
+                className="min-h-[42px] sm:col-span-5 rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-xs text-white"
+              />
+              <input
+                type="password"
+                required
+                minLength={6}
+                value={nextPassword}
+                onChange={(e) => setNextPassword(e.target.value)}
+                placeholder="New password (min 6 chars)"
+                className="min-h-[42px] sm:col-span-5 rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-xs text-white"
+              />
+              <button
+                type="submit"
+                disabled={pwBusy}
+                className="min-h-[42px] sm:col-span-2 rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-semibold text-sky-300 hover:bg-sky-500/25 disabled:opacity-50"
+              >
+                {pwBusy ? "Saving..." : "Rotate PW"}
+              </button>
+            </form>
           </div>
         ) : (
           <form onSubmit={handleAuthSubmit} className="mt-3 space-y-3">
@@ -302,10 +386,89 @@ export default function SettingsPage() {
         </div>
       )}
 
+      {authUser?.role === "admin" && (
+        <section className="mb-6 max-w-4xl rounded-xl border border-panelBorder bg-panel p-5 space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-white">
+              <Shield className="h-4 w-4 text-sky-400" />
+              Admin Workspace Console (RBAC &amp; Audit Logs)
+            </h2>
+            <span className="rounded bg-sky-500/15 px-2.5 py-0.5 text-[11px] font-medium text-sky-300">
+              {adminUsers.length} user(s)
+            </span>
+          </div>
+
+          <div className="overflow-x-auto rounded-lg border border-panelBorder">
+            <table className="w-full text-left text-xs">
+              <thead className="border-b border-panelBorder bg-obsidian text-slate-400">
+                <tr>
+                  <th className="px-3 py-2">Name</th>
+                  <th className="px-3 py-2">Email</th>
+                  <th className="px-3 py-2">Role</th>
+                  <th className="px-3 py-2 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-panelBorder">
+                {adminUsers.map((u) => (
+                  <tr key={u.id}>
+                    <td className="px-3 py-2 font-medium text-white">{u.name}</td>
+                    <td className="px-3 py-2 text-slate-400">{u.email}</td>
+                    <td className="px-3 py-2">
+                      <span className="rounded bg-slate-800 px-2 py-0.5 uppercase text-[10px] text-sky-400">
+                        {u.role}
+                      </span>
+                    </td>
+                    <td className="px-3 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleRole(u)}
+                        className="rounded border border-panelBorder px-2.5 py-1 text-[11px] text-slate-300 hover:border-sky-500/40"
+                      >
+                        Make {u.role === "admin" ? "Creator" : "Admin"}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {auditLogs.length > 0 && (
+            <div>
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-slate-400">
+                Recent Security Audit Events
+              </h3>
+              <div className="max-h-56 overflow-y-auto rounded-lg border border-panelBorder bg-obsidian divide-y divide-panelBorder text-[11px]">
+                {auditLogs.slice(0, 20).map((log) => (
+                  <div key={log.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0">
+                      <span className="font-mono text-sky-400">{log.action}</span>{" "}
+                      <span className="text-slate-300">{log.resource}</span>
+                      {log.detail && <span className="text-slate-500"> • {log.detail}</span>}
+                    </div>
+                    <span className="text-slate-500">
+                      {log.user_email || "system"} • {log.created_at.slice(0, 19).replace("T", " ")}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </section>
+      )}
+
       {!status && !error ? (
         <div className="py-12 text-sm text-slate-400">Checking backend diagnostics...</div>
       ) : !status ? null : (
         <div className="space-y-6 max-w-4xl">
+          {status.env_warnings && status.env_warnings.length > 0 && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-4 text-xs text-amber-200 space-y-1">
+              <div className="font-semibold">Environment Configuration Warnings</div>
+              {status.env_warnings.map((w) => (
+                <div key={w}>• {w}</div>
+              ))}
+            </div>
+          )}
           <section className="rounded-xl border border-panelBorder bg-panel p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="text-base font-semibold text-white">Local Runtime Health</h2>

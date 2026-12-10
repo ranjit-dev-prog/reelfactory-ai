@@ -108,11 +108,11 @@ export default function DashboardPage() {
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold text-white">
-              Quick Create Vertical Reel (Milestone 1 Workflow)
+              Quick Create AI Reel Project
             </h2>
             <p className="mt-1 text-xs text-slate-400">
-              Enter any topic below to launch the automated Script → 6 Visuals → Voiceover →
-              Subtitles → 1080×1920 MP4 studio.
+              Enter any topic below to launch the automated Script → Visuals → Voiceover →
+              Subtitles → MP4 production pipeline.
             </p>
           </div>
           <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-1 text-[11px] font-medium text-sky-300">
@@ -187,7 +187,7 @@ export default function DashboardPage() {
           </div>
         </div>
         <div className="rounded-xl border border-panelBorder bg-panel p-4">
-          <div className="text-xs text-slate-400">Local Engine Readiness</div>
+          <div className="text-xs text-slate-400">Cloud Engine Readiness</div>
           <div className="mt-2 flex flex-wrap gap-1.5 text-[11px]">
             <span
               className={`rounded px-2 py-0.5 font-medium ${

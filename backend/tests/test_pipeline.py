@@ -201,7 +201,7 @@ def test_migrations_backup_auth_and_ollama_strict_model(
     conn = sqlite3.connect(str(get_settings().database_path))
     versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
     conn.close()
-    assert versions == [1, 2, 3, 4]
+    assert versions == [1, 2, 3, 4, 5]
 
     # 2. Verify hot SQLite backup endpoint works
     bkp_res = test_client.post("/api/system/backup")

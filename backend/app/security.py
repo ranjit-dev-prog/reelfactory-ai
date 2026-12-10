@@ -1,4 +1,4 @@
-"""Authentication (user PBKDF2 + sessions + optional static API_AUTH_TOKEN) and rate limiting."""
+"""Authentication (user PBKDF2 + sessions + RBAC + audit log + media signing) and rate limiting."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ import hmac
 import secrets
 import threading
 import time
+import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -15,6 +16,41 @@ from fastapi import HTTPException, Request
 
 from app.config import get_settings
 from app.database import db_session, utc_now_iso
+
+_EPHEMERAL_SIGNING_SECRET = secrets.token_hex(32)
+
+
+def _signing_secret_bytes() -> bytes:
+    settings = get_settings()
+    raw = settings.media_signing_secret or settings.api_auth_token or _EPHEMERAL_SIGNING_SECRET
+    return raw.encode("utf-8")
+
+
+def create_signed_media_token(object_key: str, ttl_seconds: int = 3600) -> str:
+    """Create an expiring HMAC-SHA256 signature scoped strictly to an object key."""
+    clean_key = object_key.lstrip("/")
+    exp = int(time.time()) + max(60, ttl_seconds)
+    msg = f"{clean_key}:{exp}".encode("utf-8")
+    sig = hmac.new(_signing_secret_bytes(), msg, hashlib.sha256).hexdigest()
+    return f"{exp}.{sig}"
+
+
+def verify_signed_media_token(object_key: str, sig_token: str) -> bool:
+    if not sig_token or "." not in sig_token:
+        return False
+    exp_str, provided_sig = sig_token.split(".", 1)
+    if not exp_str.isdigit():
+        return False
+    exp = int(exp_str)
+    if exp < int(time.time()):
+        return False
+    clean_key = object_key.lstrip("/")
+    expected = hmac.new(
+        _signing_secret_bytes(),
+        f"{clean_key}:{exp}".encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+    return hmac.compare_digest(provided_sig, expected)
 
 
 class SlidingWindowRateLimiter:
@@ -112,6 +148,11 @@ def revoke_session_token(token: str) -> None:
         conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_session_token(token),))
 
 
+def revoke_all_user_sessions(user_id: str) -> None:
+    with db_session() as conn:
+        conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+
 def extract_auth_token(request: Request) -> str:
     auth_header = request.headers.get("authorization", "")
     if auth_header.lower().startswith("bearer "):
@@ -122,8 +163,74 @@ def extract_auth_token(request: Request) -> str:
     return request.query_params.get("token", "").strip()
 
 
+def get_request_user(request: Request) -> Optional[dict[str, Any]]:
+    existing = getattr(request.state, "user", None)
+    if isinstance(existing, dict):
+        return existing
+    token = extract_auth_token(request)
+    user = resolve_session_user(token) if token else None
+    if user:
+        request.state.user = user
+    return user
+
+
+def require_authenticated_user(request: Request) -> dict[str, Any]:
+    user = get_request_user(request)
+    if not user:
+        raise HTTPException(status_code=401, detail="Sign in with a user account to continue.")
+    return user
+
+
+def require_admin_user(request: Request) -> dict[str, Any]:
+    user = require_authenticated_user(request)
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=403, detail="Administrator role required for this action.")
+    return user
+
+
+def require_resource_access(request: Request, owner_user_id: Optional[str]) -> None:
+    """Enforce owner/admin access when an authenticated creator session accesses user-owned records."""
+    user = get_request_user(request)
+    if not user or user.get("role") == "admin":
+        return
+    if owner_user_id and owner_user_id != user.get("id"):
+        raise HTTPException(status_code=403, detail="You do not have permission to access this resource.")
+
+
+def write_audit_log(
+    action: str,
+    resource: str,
+    detail: str = "",
+    request: Optional[Request] = None,
+    user: Optional[dict[str, Any]] = None,
+) -> None:
+    resolved_user = user or (get_request_user(request) if request else None)
+    ip = request.client.host if request and request.client else ""
+    try:
+        with db_session() as conn:
+            conn.execute(
+                """
+                INSERT INTO audit_logs (id, user_id, user_email, action, resource, detail, ip_address, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    str(uuid.uuid4()),
+                    resolved_user.get("id") if resolved_user else None,
+                    resolved_user.get("email") if resolved_user else None,
+                    action[:80],
+                    resource[:120],
+                    detail[:300],
+                    ip[:64],
+                    utc_now_iso(),
+                ),
+            )
+    except Exception:
+        # Audit failure should never crash core request handlers
+        pass
+
+
 def require_api_auth(request: Request) -> None:
-    """Validate Bearer/API key when API_AUTH_TOKEN or REQUIRE_USER_AUTH is active."""
+    """Validate Bearer/API key, signed media token, or session when auth is enabled."""
     settings = get_settings()
     provided = extract_auth_token(request)
 
@@ -134,6 +241,13 @@ def require_api_auth(request: Request) -> None:
     if user:
         request.state.user = user
         return
+
+    # Allow expiring HMAC signed media access URLs exclusively under /media/*
+    if request.url.path.startswith("/media/"):
+        sig = request.query_params.get("sig", "").strip()
+        rel_key = request.url.path.removeprefix("/media/")
+        if sig and verify_signed_media_token(rel_key, sig):
+            return
 
     if settings.api_auth_token or settings.require_user_auth:
         raise HTTPException(

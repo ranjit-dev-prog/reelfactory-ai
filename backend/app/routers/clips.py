@@ -5,12 +5,17 @@ from __future__ import annotations
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 
 from app.config import get_settings
 from app.database import db_session, utc_now_iso
 from app.models import ClipAutoArrangeRequest, MediaClipOut, TimelineClipSegment
-from app.security import enforce_ai_rate_limit
+from app.security import (
+    enforce_ai_rate_limit,
+    get_request_user,
+    require_resource_access,
+    write_audit_log,
+)
 from app.services.ai_provider import AIProviderError
 from app.services.project_repo import _storage_url
 from app.services.storage_service import storage_manager
@@ -46,14 +51,22 @@ def _row_to_clip(row) -> MediaClipOut:
 
 
 @router.get("", response_model=list[MediaClipOut])
-def list_clips() -> list[MediaClipOut]:
+def list_clips(request: Request) -> list[MediaClipOut]:
+    user = get_request_user(request)
     with db_session() as conn:
-        rows = conn.execute("SELECT * FROM media_clips ORDER BY created_at DESC").fetchall()
+        if user and user.get("role") != "admin":
+            rows = conn.execute(
+                "SELECT * FROM media_clips WHERE user_id = ? OR user_id IS NULL ORDER BY created_at DESC",
+                (user["id"],),
+            ).fetchall()
+        else:
+            rows = conn.execute("SELECT * FROM media_clips ORDER BY created_at DESC").fetchall()
     return [_row_to_clip(r) for r in rows]
 
 
 @router.post("/upload", response_model=MediaClipOut)
 async def upload_media_clip(
+    request: Request,
     file: UploadFile = File(...),
     title: str = Form(default=""),
     tags: str = Form(default=""),
@@ -97,17 +110,20 @@ async def upload_media_clip(
     )
     storage_manager.upload_local_path(thumb_png, "image/png")
 
+    user = get_request_user(request)
+    uid = user["id"] if user else None
     now = utc_now_iso()
     with db_session() as conn:
         conn.execute(
             """
             INSERT INTO media_clips (
-                id, title, filename, media_type, file_path, thumbnail_path, storage_key,
+                id, user_id, title, filename, media_type, file_path, thumbnail_path, storage_key,
                 duration_sec, width, height, fps, has_audio, tags, created_at
-            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 clip_id,
+                uid,
                 clip_title,
                 file.filename or dest_file.name,
                 media_type,
@@ -124,17 +140,20 @@ async def upload_media_clip(
             ),
         )
         row = conn.execute("SELECT * FROM media_clips WHERE id = ?", (clip_id,)).fetchone()
+    write_audit_log("clip.upload", f"clip:{clip_id}", clip_title, request=request)
     return _row_to_clip(row)
 
 
 @router.post("/auto-arrange", dependencies=[Depends(enforce_ai_rate_limit)])
-async def auto_arrange_selected_clips(req: ClipAutoArrangeRequest) -> dict[str, object]:
+async def auto_arrange_selected_clips(req: ClipAutoArrangeRequest, request: Request) -> dict[str, object]:
     with db_session() as conn:
         rows = [
             dict(r)
             for cid in req.clip_ids
             if (r := conn.execute("SELECT * FROM media_clips WHERE id = ?", (cid,)).fetchone()) is not None
         ]
+    for r in rows:
+        require_resource_access(request, r.get("user_id"))
     if not rows:
         raise HTTPException(status_code=404, detail="No valid clips found for the requested IDs.")
 
@@ -156,14 +175,16 @@ async def auto_arrange_selected_clips(req: ClipAutoArrangeRequest) -> dict[str, 
 
 
 @router.delete("/{clip_id}")
-def delete_media_clip(clip_id: str) -> dict[str, bool]:
+def delete_media_clip(clip_id: str, request: Request) -> dict[str, bool]:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM media_clips WHERE id = ?", (clip_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Clip not found.")
+        require_resource_access(request, row["user_id"])
         file_path = row["file_path"]
         thumb_path = row["thumbnail_path"]
         conn.execute("DELETE FROM media_clips WHERE id = ?", (clip_id,))
+    write_audit_log("clip.delete", f"clip:{clip_id}", row["title"], request=request)
     if file_path:
         Path(file_path).unlink(missing_ok=True)
     if thumb_path:

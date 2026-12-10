@@ -62,6 +62,8 @@ def migrate_sqlite_to_postgres(
         ("jobs", "id", False),
         ("media_clips", "id", False),
         ("editor_timelines", "id", False),
+        ("scheduled_posts", "id", False),
+        ("audit_logs", "id", False),
     ]
 
     try:

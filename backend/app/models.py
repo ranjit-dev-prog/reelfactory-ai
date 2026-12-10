@@ -41,6 +41,7 @@ class SystemStatusResponse(BaseModel):
     database_healthy: bool = True
     queue_backend: str = "local_threadpool"
     deployment_mode: str = "development"
+    env_warnings: list[str] = Field(default_factory=list)
     ffmpeg_available: bool
     ffmpeg_path: Optional[str] = None
     ffprobe_available: bool
@@ -81,6 +82,49 @@ class AuthResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     user: UserOut
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+class UserRoleUpdateRequest(BaseModel):
+    role: Literal["creator", "admin"]
+
+
+class AuditLogOut(BaseModel):
+    id: str
+    user_id: Optional[str] = None
+    user_email: Optional[str] = None
+    action: str
+    resource: str
+    detail: str = ""
+    ip_address: str = ""
+    created_at: str
+
+
+class ScheduledPostCreateRequest(BaseModel):
+    project_id: Optional[str] = None
+    title: str = Field(min_length=2, max_length=160)
+    scheduled_date: str = Field(min_length=8, max_length=32)
+    slot_label: str = Field(default="10:00 AM", max_length=40)
+    platform: str = Field(default="Instagram Reels", max_length=60)
+    notes: str = Field(default="", max_length=400)
+
+
+class ScheduledPostOut(BaseModel):
+    id: str
+    user_id: Optional[str] = None
+    project_id: Optional[str] = None
+    title: str
+    scheduled_date: str
+    slot_label: str
+    platform: str
+    status: str
+    notes: str = ""
+    created_at: str
+    updated_at: str
 
 
 class AiProviderStatusOut(BaseModel):

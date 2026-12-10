@@ -26,8 +26,10 @@ import {
   mediaUrl,
   TimelineClipSegment,
 } from "@/lib/api";
+import { useSaaS } from "@/components/SaaSProvider";
 
 export default function VideoEditorPage() {
+  const { notify, confirm } = useSaaS();
   const [clips, setClips] = useState<MediaClip[]>([]);
   const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
   const [audioOpts, setAudioOpts] = useState<AudioOptions | null>(null);
@@ -211,12 +213,20 @@ export default function VideoEditorPage() {
   }
 
   async function handleDeleteTimeline(id: string) {
+    const ok = await confirm({
+      title: "Delete Timeline Edit?",
+      description: "Delete this Video Editor timeline and its rendered MP4 output?",
+      confirmLabel: "Delete Timeline",
+      destructive: true,
+    });
+    if (!ok) return;
     setError(null);
     try {
       await api.deleteTimeline(id);
       const rest = timelines.filter((t) => t.id !== id);
       setTimelines(rest);
       if (active?.id === id) setActive(rest[0] || null);
+      notify({ type: "info", title: "Timeline deleted" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete timeline.");
     }

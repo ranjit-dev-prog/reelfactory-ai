@@ -7,7 +7,7 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from app.config import get_settings
@@ -23,7 +23,7 @@ from app.models import (
     SubtitleGenerateRequest,
     VoiceoverRequest,
 )
-from app.security import enforce_ai_rate_limit
+from app.security import enforce_ai_rate_limit, require_resource_access, write_audit_log
 from app.services.ai_provider import AIProviderError
 from app.services.job_manager import enqueue_render_job
 from app.services.music_service import BUILTIN_TRACKS
@@ -38,6 +38,14 @@ from app.services.visual_service import (
 )
 
 router = APIRouter(tags=["pipeline"])
+
+
+def _authorize_project(project_id: str, request: Request) -> None:
+    with db_session() as conn:
+        row = conn.execute("SELECT user_id FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    require_resource_access(request, row["user_id"])
 
 
 @router.get("/audio/options")
@@ -55,8 +63,9 @@ def get_audio_options() -> dict[str, object]:
 
 @router.post("/projects/{project_id}/scenes/generate", response_model=ProjectOut, dependencies=[Depends(enforce_ai_rate_limit)])
 async def create_scene_storyboard(
-    project_id: str, req: ScenesGenerateRequest
+    project_id: str, req: ScenesGenerateRequest, request: Request
 ) -> ProjectOut:
+    _authorize_project(project_id, request)
     proj = get_project_out(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -111,8 +120,9 @@ async def create_scene_storyboard(
 
 @router.put("/projects/{project_id}/scenes/{scene_index}", response_model=ProjectOut)
 def update_scene_metadata(
-    project_id: str, scene_index: int, req: SceneUpdateRequest
+    project_id: str, scene_index: int, req: SceneUpdateRequest, request: Request
 ) -> ProjectOut:
+    _authorize_project(project_id, request)
     with db_session() as conn:
         row = conn.execute(
             "SELECT * FROM scenes WHERE project_id = ? AND scene_index = ?",
@@ -147,8 +157,9 @@ def update_scene_metadata(
 
 @router.post("/projects/{project_id}/scenes/visuals/generate", response_model=ProjectOut)
 async def generate_scene_visuals(
-    project_id: str, req: SceneVisualGenerateRequest
+    project_id: str, req: SceneVisualGenerateRequest, request: Request
 ) -> ProjectOut:
+    _authorize_project(project_id, request)
     proj = get_project_out(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -208,8 +219,9 @@ async def generate_scene_visuals(
 
 @router.post("/projects/{project_id}/scenes/{scene_index}/upload", response_model=ProjectOut)
 async def upload_single_scene_image(
-    project_id: str, scene_index: int, file: UploadFile = File(...)
+    project_id: str, scene_index: int, request: Request, file: UploadFile = File(...)
 ) -> ProjectOut:
+    _authorize_project(project_id, request)
     settings = get_settings()
     max_bytes = settings.max_upload_mb * 1024 * 1024
     ext = Path(file.filename or "").suffix.lower()
@@ -260,9 +272,10 @@ async def upload_single_scene_image(
 
 @router.post("/projects/{project_id}/scenes/upload-batch", response_model=ProjectOut)
 async def upload_batch_scene_images(
-    project_id: str, files: list[UploadFile] = File(...)
+    project_id: str, request: Request, files: list[UploadFile] = File(...)
 ) -> ProjectOut:
     """Import up to 8 images in order and assign them cleanly across scenes 1..N."""
+    _authorize_project(project_id, request)
     settings = get_settings()
     max_bytes = settings.max_upload_mb * 1024 * 1024
     with db_session() as conn:
@@ -317,7 +330,8 @@ async def upload_batch_scene_images(
 
 
 @router.post("/projects/{project_id}/voiceover", response_model=ProjectOut)
-async def create_voiceover(project_id: str, req: VoiceoverRequest) -> ProjectOut:
+async def create_voiceover(project_id: str, req: VoiceoverRequest, request: Request) -> ProjectOut:
+    _authorize_project(project_id, request)
     proj = get_project_out(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -406,7 +420,8 @@ async def upload_custom_music(file: UploadFile = File(...)) -> dict[str, str]:
 
 
 @router.post("/projects/{project_id}/subtitles", response_model=ProjectOut)
-async def create_subtitles(project_id: str, req: SubtitleGenerateRequest) -> ProjectOut:
+async def create_subtitles(project_id: str, req: SubtitleGenerateRequest, request: Request) -> ProjectOut:
+    _authorize_project(project_id, request)
     with db_session() as conn:
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         if not row:
@@ -467,9 +482,12 @@ async def create_subtitles(project_id: str, req: SubtitleGenerateRequest) -> Pro
 
 
 @router.post("/projects/{project_id}/render", response_model=JobOut, dependencies=[Depends(enforce_ai_rate_limit)])
-def start_video_render(project_id: str, req: RenderRequest) -> JobOut:
+def start_video_render(project_id: str, req: RenderRequest, request: Request) -> JobOut:
+    _authorize_project(project_id, request)
     try:
-        return enqueue_render_job(project_id, req)
+        job = enqueue_render_job(project_id, req)
+        write_audit_log("project.render", f"project:{project_id}", f"{req.aspect_ratio} / {req.export_preset}", request=request)
+        return job
     except KeyError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
@@ -477,7 +495,8 @@ def start_video_render(project_id: str, req: RenderRequest) -> JobOut:
 
 
 @router.get("/projects/{project_id}/job", response_model=JobOut | None)
-def get_latest_job(project_id: str) -> JobOut | None:
+def get_latest_job(project_id: str, request: Request) -> JobOut | None:
+    _authorize_project(project_id, request)
     proj = get_project_out(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -485,13 +504,14 @@ def get_latest_job(project_id: str) -> JobOut | None:
 
 
 @router.get("/projects/{project_id}/download")
-def download_rendered_video(project_id: str) -> FileResponse:
+def download_rendered_video(project_id: str, request: Request) -> FileResponse:
     with db_session() as conn:
         row = conn.execute(
-            "SELECT title, video_path FROM projects WHERE id = ?", (project_id,)
+            "SELECT user_id, title, video_path FROM projects WHERE id = ?", (project_id,)
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Project not found.")
+    require_resource_access(request, row["user_id"])
     video_path = storage_manager.ensure_local_file(row["video_path"])
     if not video_path or not video_path.exists():
         raise HTTPException(status_code=404, detail="Rendered MP4 does not exist yet.")

@@ -7,7 +7,7 @@ import re
 import shutil
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.config import get_settings
 from app.database import db_session, safe_json_loads, utc_now_iso
@@ -18,7 +18,12 @@ from app.models import (
     ScriptStructure,
     ScriptUpdateRequest,
 )
-from app.security import enforce_ai_rate_limit
+from app.security import (
+    enforce_ai_rate_limit,
+    get_request_user,
+    require_resource_access,
+    write_audit_log,
+)
 from app.services.ai_provider import AIProviderError
 from app.services.project_repo import get_brand_settings, get_project_out, list_projects_out
 from app.services.script_service import (
@@ -30,16 +35,28 @@ from app.services.script_service import (
 router = APIRouter(prefix="/projects", tags=["projects"])
 
 
+def _authorize_project(project_id: str, request: Request) -> None:
+    with db_session() as conn:
+        row = conn.execute("SELECT user_id FROM projects WHERE id = ?", (project_id,)).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Project not found.")
+    require_resource_access(request, row["user_id"])
+
+
 @router.get("", response_model=list[ProjectOut])
-def get_all_projects(status: str | None = None) -> list[ProjectOut]:
-    return list_projects_out(status_filter=status)
+def get_all_projects(request: Request, status: str | None = None) -> list[ProjectOut]:
+    user = get_request_user(request)
+    owner = user["id"] if (user and user.get("role") != "admin") else None
+    return list_projects_out(status_filter=status, owner_user_id=owner)
 
 
 @router.post("", response_model=ProjectOut)
-def create_project(req: ProjectCreateRequest) -> ProjectOut:
+def create_project(req: ProjectCreateRequest, request: Request) -> ProjectOut:
     brand = get_brand_settings()
     project_id = str(uuid.uuid4())
     now = utc_now_iso()
+    user = get_request_user(request)
+    uid = user["id"] if user else None
     with db_session() as conn:
         if req.topic_id:
             conn.execute(
@@ -49,12 +66,13 @@ def create_project(req: ProjectCreateRequest) -> ProjectOut:
         conn.execute(
             """
             INSERT INTO projects (
-                id, topic_id, title, category, target_audience, status,
+                id, user_id, topic_id, title, category, target_audience, status,
                 voice_name, voice_rate, music_track, created_at, updated_at
-            ) VALUES (?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
+            ) VALUES (?, ?, ?, ?, ?, ?, 'draft', ?, ?, ?, ?, ?)
             """,
             (
                 project_id,
+                uid,
                 req.topic_id,
                 req.title.strip(),
                 req.category.strip(),
@@ -66,27 +84,30 @@ def create_project(req: ProjectCreateRequest) -> ProjectOut:
                 now,
             ),
         )
+    write_audit_log("project.create", f"project:{project_id}", req.title.strip(), request=request)
     proj = get_project_out(project_id)
     assert proj is not None
     return proj
 
 
 @router.get("/{project_id}", response_model=ProjectOut)
-def get_project(project_id: str) -> ProjectOut:
+def get_project(project_id: str, request: Request) -> ProjectOut:
+    _authorize_project(project_id, request)
     proj = get_project_out(project_id)
-    if not proj:
-        raise HTTPException(status_code=404, detail="Project not found.")
+    assert proj is not None
     return proj
 
 
 @router.delete("/{project_id}")
-def delete_project(project_id: str) -> dict[str, bool]:
+def delete_project(project_id: str, request: Request) -> dict[str, bool]:
     settings = get_settings()
     with db_session() as conn:
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Project not found.")
+        require_resource_access(request, row["user_id"])
         conn.execute("DELETE FROM projects WHERE id = ?", (project_id,))
+    write_audit_log("project.delete", f"project:{project_id}", row["title"], request=request)
 
     # Clean associated media files
     shutil.rmtree(settings.scenes_dir / project_id, ignore_errors=True)
@@ -103,8 +124,9 @@ def delete_project(project_id: str) -> dict[str, bool]:
 
 @router.post("/{project_id}/script/generate", response_model=ProjectOut, dependencies=[Depends(enforce_ai_rate_limit)])
 async def generate_project_script(
-    project_id: str, req: ScriptGenerateRequest
+    project_id: str, req: ScriptGenerateRequest, request: Request
 ) -> ProjectOut:
+    _authorize_project(project_id, request)
     proj = get_project_out(project_id)
     if not proj:
         raise HTTPException(status_code=404, detail="Project not found.")
@@ -152,12 +174,13 @@ async def generate_project_script(
 
 @router.put("/{project_id}/script", response_model=ProjectOut)
 def update_or_approve_script(
-    project_id: str, req: ScriptUpdateRequest
+    project_id: str, req: ScriptUpdateRequest, request: Request
 ) -> ProjectOut:
     with db_session() as conn:
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         if not row:
             raise HTTPException(status_code=404, detail="Project not found.")
+        require_resource_access(request, row["user_id"])
         existing_script = safe_json_loads(row["script_json"], {})
         engine_used = (
             existing_script.get("engine_used", "manual_editor")

@@ -14,8 +14,10 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { api, MediaClip, mediaUrl } from "@/lib/api";
+import { useSaaS } from "@/components/SaaSProvider";
 
 export default function ClipsPage() {
+  const { notify, confirm } = useSaaS();
   const [clips, setClips] = useState<MediaClip[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
@@ -61,10 +63,18 @@ export default function ClipsPage() {
   }
 
   async function handleDelete(id: string) {
+    const ok = await confirm({
+      title: "Delete Media Clip?",
+      description: "Remove this video or image clip from your cloud library?",
+      confirmLabel: "Delete Clip",
+      destructive: true,
+    });
+    if (!ok) return;
     setError(null);
     try {
       await api.deleteClip(id);
       setClips((prev) => prev.filter((c) => c.id !== id));
+      notify({ type: "info", title: "Clip removed" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete clip.");
     }

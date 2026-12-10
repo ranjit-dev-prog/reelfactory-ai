@@ -9,6 +9,7 @@ from typing import Optional
 
 from app.config import get_settings
 from app.database import db_session, safe_json_loads
+from app.security import create_signed_media_token
 from app.services.storage_service import storage_manager
 from app.models import (
     BrandSettingsModel,
@@ -24,6 +25,9 @@ def _storage_url(file_path: Optional[str]) -> Optional[str]:
         return None
     key = storage_manager.object_key_for_path(file_path)
     if key:
+        settings = get_settings()
+        if settings.api_auth_token or settings.require_user_auth:
+            return f"/media/{key}?sig={create_signed_media_token(key)}"
         return f"/media/{key}"
     return None
 
@@ -148,17 +152,24 @@ def get_project_out(project_id: str) -> Optional[ProjectOut]:
         return _row_to_project_out(conn, row)
 
 
-def list_projects_out(status_filter: Optional[str] = None) -> list[ProjectOut]:
+def list_projects_out(
+    status_filter: Optional[str] = None,
+    owner_user_id: Optional[str] = None,
+) -> list[ProjectOut]:
     with db_session() as conn:
+        clauses: list[str] = []
+        params: list[object] = []
         if status_filter:
-            rows = conn.execute(
-                "SELECT * FROM projects WHERE status = ? ORDER BY updated_at DESC",
-                (status_filter,),
-            ).fetchall()
-        else:
-            rows = conn.execute(
-                "SELECT * FROM projects ORDER BY updated_at DESC"
-            ).fetchall()
+            clauses.append("status = ?")
+            params.append(status_filter)
+        if owner_user_id:
+            clauses.append("(user_id = ? OR user_id IS NULL)")
+            params.append(owner_user_id)
+        where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        rows = conn.execute(
+            f"SELECT * FROM projects {where_sql}ORDER BY updated_at DESC",
+            tuple(params),
+        ).fetchall()
         return [_row_to_project_out(conn, row) for row in rows]
 
 

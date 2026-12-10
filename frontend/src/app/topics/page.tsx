@@ -13,8 +13,10 @@ import {
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { api, Topic, TOPIC_CATEGORIES } from "@/lib/api";
+import { useSaaS } from "@/components/SaaSProvider";
 
 export default function TopicsPage() {
+  const { notify, confirm } = useSaaS();
   const router = useRouter();
   const [topics, setTopics] = useState<Topic[]>([]);
   const [selectedCategory, setSelectedCategory] = useState<string>(TOPIC_CATEGORIES[0]);
@@ -109,10 +111,18 @@ export default function TopicsPage() {
   }
 
   async function handleDelete(topicId: string) {
+    const ok = await confirm({
+      title: "Delete Topic?",
+      description: "Remove this topic from your editorial backlog?",
+      confirmLabel: "Delete Topic",
+      destructive: true,
+    });
+    if (!ok) return;
     setError(null);
     try {
       await api.deleteTopic(topicId);
       setTopics((prev) => prev.filter((t) => t.id !== topicId));
+      notify({ type: "info", title: "Topic deleted" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete topic.");
     }
@@ -136,7 +146,7 @@ export default function TopicsPage() {
           <div className="rounded-xl border border-panelBorder bg-panel p-5">
             <h2 className="text-sm font-semibold text-white">Discover 10 Fresh Topics</h2>
             <p className="mt-1 text-xs text-slate-400">
-              Automatically deduplicates against your existing SQLite topic backlog.
+              Automatically deduplicates against your existing persistent topic backlog.
             </p>
 
             <div className="mt-4 space-y-3">

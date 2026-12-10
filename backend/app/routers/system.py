@@ -106,6 +106,7 @@ async def get_system_status() -> SystemStatusResponse:
         database_healthy=check_db_health(),
         queue_backend=queue_backend_name(),
         deployment_mode=settings.environment,
+        env_warnings=settings.validate_environment(strict=False),
         ffmpeg_available=ffmpeg_exe is not None,
         ffmpeg_path=ffmpeg_exe,
         ffprobe_available=ffprobe_exe is not None,

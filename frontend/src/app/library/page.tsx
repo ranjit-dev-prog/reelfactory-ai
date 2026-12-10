@@ -5,8 +5,10 @@ import { useEffect, useState } from "react";
 import { AlertTriangle, Clapperboard, Download, Film, RefreshCw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { api, EditorTimeline, mediaUrl, Project } from "@/lib/api";
+import { useSaaS } from "@/components/SaaSProvider";
 
 export default function LibraryPage() {
+  const { notify, confirm } = useSaaS();
   const [projects, setProjects] = useState<Project[]>([]);
   const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
   const [activePreview, setActivePreview] = useState<Project | null>(null);
@@ -34,11 +36,19 @@ export default function LibraryPage() {
   }, []);
 
   async function handleDelete(id: string) {
+    const ok = await confirm({
+      title: "Delete Video Project?",
+      description: "Permanently delete this Reel project, generated scenes, voiceover, and rendered MP4?",
+      confirmLabel: "Delete Project",
+      destructive: true,
+    });
+    if (!ok) return;
     setError(null);
     try {
       await api.deleteProject(id);
       setProjects((prev) => prev.filter((p) => p.id !== id));
       if (activePreview?.id === id) setActivePreview(null);
+      notify({ type: "info", title: "Project deleted" });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to delete project.");
     }

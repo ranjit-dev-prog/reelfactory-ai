@@ -23,18 +23,26 @@ def _env_path(key: str, default: Path) -> Path:
     return Path(os.getenv(key, str(default))).resolve()
 
 
+def _env_first(*keys: str, default: str = "") -> str:
+    for key in keys:
+        val = os.getenv(key)
+        if val is not None and val.strip():
+            return val.strip()
+    return default
+
+
 class Settings(BaseModel):
     """Runtime settings dynamically resolved from environment variables."""
 
     app_name: str = "ReelFactory AI"
     api_prefix: str = "/api"
     environment: str = Field(
-        default_factory=lambda: os.getenv("ENVIRONMENT", "development").strip().lower()
+        default_factory=lambda: _env_first("APP_ENV", "ENVIRONMENT", default="development").lower()
     )
-    backend_host: str = Field(default_factory=lambda: os.getenv("BACKEND_HOST", "127.0.0.1"))
-    backend_port: int = Field(default_factory=lambda: int(os.getenv("BACKEND_PORT", "8000")))
+    backend_host: str = Field(default_factory=lambda: _env_first("BACKEND_HOST", default="127.0.0.1"))
+    backend_port: int = Field(default_factory=lambda: int(_env_first("PORT", "BACKEND_PORT", default="8000")))
     frontend_origin: str = Field(
-        default_factory=lambda: os.getenv("FRONTEND_ORIGIN", "http://localhost:3000")
+        default_factory=lambda: _env_first("CORS_ORIGINS", "FRONTEND_ORIGIN", default="http://localhost:3000")
     )
 
     # Storage paths
@@ -52,13 +60,13 @@ class Settings(BaseModel):
 
     # Optional Cloud Storage & Async Worker Queues (GCP Cloud Run / Cloud Tasks / GCS)
     gcs_bucket: str = Field(
-        default_factory=lambda: os.getenv("GCS_BUCKET", "").strip()
+        default_factory=lambda: _env_first("GCS_BUCKET_NAME", "GCS_BUCKET", default="")
     )
     queue_mode: str = Field(
         default_factory=lambda: os.getenv("QUEUE_MODE", "local").strip().lower()
     )
     gcp_project_id: str = Field(
-        default_factory=lambda: os.getenv("GCP_PROJECT_ID", "").strip()
+        default_factory=lambda: _env_first("GCP_PROJECT_ID", "GCS_PROJECT_ID", default="")
     )
     gcp_region: str = Field(
         default_factory=lambda: os.getenv("GCP_REGION", "us-central1").strip()
@@ -143,6 +151,12 @@ class Settings(BaseModel):
     max_ai_prompt_chars: int = Field(
         default_factory=lambda: int(os.getenv("MAX_AI_PROMPT_CHARS", "8000"))
     )
+    media_signing_secret: str = Field(
+        default_factory=lambda: _env_first("MEDIA_SIGNING_SECRET", "SESSION_SECRET", "JWT_SECRET", default="")
+    )
+    admin_emails: str = Field(
+        default_factory=lambda: os.getenv("ADMIN_EMAILS", "").strip()
+    )
 
     # Optional Cloud Object Storage (Cloudflare R2 / AWS S3 compatible)
     s3_endpoint_url: str = Field(
@@ -187,6 +201,46 @@ class Settings(BaseModel):
     @property
     def is_production(self) -> bool:
         return self.environment in ("production", "prod", "staging")
+
+    def validate_environment(self, strict: bool = False) -> list[str]:
+        """Validate required configuration invariants; raises RuntimeError on fatal production errors."""
+        warnings: list[str] = []
+        fatal: list[str] = []
+
+        if not (1 <= self.backend_port <= 65535):
+            fatal.append(f"BACKEND_PORT/PORT must be 1..65535 (got {self.backend_port}).")
+        if self.max_upload_mb < 1 or self.max_video_upload_mb < 1:
+            fatal.append("MAX_UPLOAD_MB and MAX_VIDEO_UPLOAD_MB must be positive integers.")
+
+        if self.queue_mode == "cloud_tasks":
+            if not self.gcp_project_id:
+                fatal.append("GCP_PROJECT_ID is required when QUEUE_MODE=cloud_tasks.")
+            if not self.cloud_run_service_url:
+                fatal.append("CLOUD_RUN_SERVICE_URL is required when QUEUE_MODE=cloud_tasks.")
+            if self.is_production and not self.internal_task_secret:
+                fatal.append("INTERNAL_TASK_SECRET is required in production when QUEUE_MODE=cloud_tasks.")
+
+        if self.is_production:
+            if not self.api_auth_token and not self.require_user_auth:
+                fatal.append(
+                    "Production startup blocked: enable REQUIRE_USER_AUTH=true or set API_AUTH_TOKEN."
+                )
+            if not self.database_url.startswith(("postgres://", "postgresql://")):
+                warnings.append(
+                    "DATABASE_URL is not set to Cloud SQL PostgreSQL; falling back to local SQLite file."
+                )
+            if not self.gcs_bucket and not self.s3_bucket:
+                warnings.append(
+                    "No remote GCS_BUCKET or S3_BUCKET configured; media files use local container disk."
+                )
+            if not self.media_signing_secret and not self.api_auth_token:
+                warnings.append(
+                    "MEDIA_SIGNING_SECRET/SESSION_SECRET unset; using ephemeral process key for media signatures."
+                )
+
+        if strict and fatal:
+            raise RuntimeError("Invalid production environment configuration: " + "; ".join(fatal))
+        return fatal + warnings
 
     @property
     def uploads_dir(self) -> Path:

@@ -1,8 +1,8 @@
 const rawDefaultApiBase = process.env.NEXT_PUBLIC_API_BASE_URL;
 const DEFAULT_API_BASE = (
-  rawDefaultApiBase === "same-origin" || rawDefaultApiBase === ""
+  rawDefaultApiBase === "same-origin" || !rawDefaultApiBase
     ? ""
-    : rawDefaultApiBase ?? "http://127.0.0.1:8000"
+    : rawDefaultApiBase
 ).replace(/\/+$/, "");
 
 const API_BASE_STORAGE_KEY = "reelfactory_api_base";
@@ -24,12 +24,17 @@ export function getApiBase(): string {
   return DEFAULT_API_BASE;
 }
 
-export function isRemoteOriginWithLocalhostApi(): boolean {
+export function isRemoteOriginMissingApi(): boolean {
   if (typeof window === "undefined") return false;
-  const host = window.location.hostname.toLowerCase();
-  const isLocalPage = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
-  if (isLocalPage) return false;
-  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(getApiBase());
+  const base = getApiBase();
+  const isHttpsSite = window.location.protocol === "https:";
+  if (!base && isHttpsSite && window.location.hostname.endsWith(".netlify.app")) {
+    return true;
+  }
+  if (isHttpsSite && base.startsWith("http://")) {
+    return true;
+  }
+  return false;
 }
 
 export function setApiBase(url: string): void {
@@ -72,8 +77,9 @@ export function appendAuthQuery(url: string): string {
 
 export function mediaUrl(path?: string | null): string | null {
   if (!path) return null;
-  if (path.startsWith("http://") || path.startsWith("https://")) return appendAuthQuery(path);
-  return appendAuthQuery(`${getApiBase()}${path}`);
+  const full = path.startsWith("http://") || path.startsWith("https://") ? path : `${getApiBase()}${path}`;
+  if (full.includes("sig=")) return full;
+  return appendAuthQuery(full);
 }
 
 export interface FreeTierNotice {
@@ -91,6 +97,7 @@ export interface SystemStatus {
   database_healthy?: boolean;
   queue_backend?: string;
   deployment_mode?: string;
+  env_warnings?: string[];
   ffmpeg_available: boolean;
   ffmpeg_path?: string | null;
   ffprobe_available: boolean;
@@ -144,6 +151,31 @@ export interface AuthResponse {
   access_token: string;
   token_type: string;
   user: AuthUser;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  user_id?: string | null;
+  user_email?: string | null;
+  action: string;
+  resource: string;
+  detail: string;
+  ip_address: string;
+  created_at: string;
+}
+
+export interface ScheduledPost {
+  id: string;
+  user_id?: string | null;
+  project_id?: string | null;
+  title: string;
+  scheduled_date: string;
+  slot_label: string;
+  platform: string;
+  status: string;
+  notes: string;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface AiProviderStatus {
@@ -347,33 +379,34 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       cache: "no-store",
     });
   } catch (err) {
-    if (isRemoteOriginWithLocalhostApi()) {
+    if (isRemoteOriginMissingApi()) {
       throw new Error(
-        `Cloud backend URL is not configured for remote/mobile browsers (currently pointing to ${base}). Set NEXT_PUBLIC_API_BASE_URL to your Cloud Run HTTPS URL on Netlify, or enter it in Account & API Config (/settings).`
-      );
-    }
-    if (
-      typeof window !== "undefined" &&
-      window.location.protocol === "https:" &&
-      base.startsWith("http://")
-    ) {
-      throw new Error(
-        `Cannot connect from HTTPS site to insecure backend (${base}). Open http://localhost:3000 for local use, or set an HTTPS Cloud Run backend URL in Settings.`
+        `Cloud backend API URL is not configured for this hosted origin (${base || "unset"}). Set NEXT_PUBLIC_API_BASE_URL to your HTTPS Cloud Run backend URL on Netlify or configure it in Settings.`
       );
     }
     throw new Error(
-      err instanceof Error ? `${err.message} (Backend: ${base})` : `Cannot reach backend API at ${base}.`
+      err instanceof Error ? `${err.message} (Backend: ${base || "same-origin"})` : `Cannot reach backend API at ${base || "same-origin"}.`
     );
   }
+  const contentType = res.headers.get("content-type") || "";
   if (!res.ok) {
     let detail = `Request failed (${res.status})`;
-    try {
-      const err = await res.json();
-      if (err?.detail) detail = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
-    } catch {
-      // ignore
+    if (contentType.includes("application/json")) {
+      try {
+        const err = await res.json();
+        if (err?.detail) detail = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
+      } catch {
+        // ignore parse failure
+      }
+    } else if (res.status === 404 && typeof window !== "undefined" && window.location.hostname.endsWith(".netlify.app") && !base) {
+      detail = "Cloud backend URL is not configured (NEXT_PUBLIC_API_BASE_URL is unset on Netlify). Deploy the Cloud Run backend and set it on Netlify.";
     }
     throw new Error(detail);
+  }
+  if (!contentType.includes("application/json")) {
+    throw new Error(
+      `Unexpected non-JSON response (${res.status}) from ${base || "same-origin"}. Ensure your backend API URL points to FastAPI Cloud Run.`
+    );
   }
   return res.json() as Promise<T>;
 }
@@ -610,6 +643,27 @@ export const api = {
   login: (payload: { email: string; password: string }) =>
     request<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
   logout: () => request<{ logged_out: boolean }>("/auth/logout", { method: "POST" }),
+  changePassword: (payload: { current_password: string; new_password: string }) =>
+    request<AuthResponse>("/auth/change-password", { method: "POST", body: JSON.stringify(payload) }),
+  listUsersAdmin: () => request<AuthUser[]>("/auth/users"),
+  updateUserRole: (userId: string, role: "creator" | "admin") =>
+    request<AuthUser>(`/auth/users/${userId}/role`, {
+      method: "PATCH",
+      body: JSON.stringify({ role }),
+    }),
+  listAuditLogsAdmin: () => request<AuditLogEntry[]>("/auth/audit-logs"),
+
+  listCalendar: () => request<ScheduledPost[]>("/calendar"),
+  createSchedule: (payload: {
+    project_id?: string | null;
+    title: string;
+    scheduled_date: string;
+    slot_label?: string;
+    platform?: string;
+    notes?: string;
+  }) => request<ScheduledPost>("/calendar", { method: "POST", body: JSON.stringify(payload) }),
+  deleteSchedule: (scheduleId: string) =>
+    request<{ deleted: boolean }>(`/calendar/${scheduleId}`, { method: "DELETE" }),
 
   listAiProviders: () => request<AiProviderStatus[]>("/ai/providers"),
 

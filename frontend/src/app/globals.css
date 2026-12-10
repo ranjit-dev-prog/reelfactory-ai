@@ -3,27 +3,73 @@
 @tailwind utilities;
 
 :root {
+  color-scheme: light;
+  --bg-canvas: 248 250 252;
+  --bg-surface: 255 255 255;
+  --border-subtle: 226 232 240;
+}
+
+html.dark {
   color-scheme: dark;
+  --bg-canvas: 9 13 22;
+  --bg-surface: 16 23 38;
+  --border-subtle: 30 41 59;
 }
 
 body {
-  background-color: #070b14;
-  color: #f1f5f9;
+  background-color: rgb(var(--bg-canvas));
+  color: #0f172a;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
 }
 
-/* Custom subtle dark scrollbars */
+html.dark body {
+  color: #f1f5f9;
+}
+
+/* Ensure crisp accessible WCAG contrast across shared components in Light Theme */
+html:not(.dark) .text-white:not(.bg-sky-500 *):not(.bg-rose-500 *):not(.bg-emerald-600 *) {
+  color: #0f172a;
+}
+html:not(.dark) .text-slate-100,
+html:not(.dark) .text-slate-200 {
+  color: #1e293b;
+}
+html:not(.dark) .text-slate-300 {
+  color: #334155;
+}
+html:not(.dark) .text-slate-400 {
+  color: #475569;
+}
+html:not(.dark) .bg-slate-800,
+html:not(.dark) .bg-slate-900,
+html:not(.dark) .bg-slate-900\/90 {
+  background-color: #f1f5f9;
+}
+html:not(.dark) .border-slate-800,
+html:not(.dark) .border-slate-700,
+html:not(.dark) .border-slate-800\/80 {
+  border-color: #cbd5e1;
+}
+html:not(.dark) button.bg-sky-500,
+html:not(.dark) a.bg-sky-500,
+html:not(.dark) button.bg-rose-500 {
+  color: #020617;
+}
+html:not(.dark) button.bg-rose-500 {
+  color: #ffffff;
+}
+
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-track {
-  background: #070b14;
+  background: rgb(var(--bg-canvas));
 }
 ::-webkit-scrollbar-thumb {
-  background: #1e293b;
+  background: rgb(var(--border-subtle));
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #334155;
+  background: #64748b;
 }

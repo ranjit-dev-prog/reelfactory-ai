@@ -13,7 +13,7 @@ from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import get_settings
 from app.database import check_db_health, db_backend_name, init_db
-from app.routers import ai, auth, brand, clips, editor, internal, pipeline, projects, system, topics
+from app.routers import ai, auth, brand, calendar, clips, editor, internal, pipeline, projects, system, topics
 from app.security import require_api_auth
 from app.services.job_manager import recover_stale_jobs
 from app.services.project_repo import cleanup_old_temp_files
@@ -40,6 +40,9 @@ def _configure_logging() -> None:
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     _configure_logging()
+    s = get_settings()
+    for warn in s.validate_environment(strict=s.is_production):
+        logger.warning("Environment check: %s", warn)
     init_db()
     if not is_cloud_tasks_enabled():
         stale_count = recover_stale_jobs()
@@ -139,6 +142,7 @@ app.include_router(pipeline.router, prefix=settings.api_prefix, dependencies=aut
 app.include_router(ai.router, prefix=settings.api_prefix, dependencies=auth_deps)
 app.include_router(clips.router, prefix=settings.api_prefix, dependencies=auth_deps)
 app.include_router(editor.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(calendar.router, prefix=settings.api_prefix, dependencies=auth_deps)
 app.include_router(internal.router)
 
 

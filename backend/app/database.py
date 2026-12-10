@@ -224,6 +224,8 @@ def backup_database() -> str:
             "users",
             "media_clips",
             "editor_timelines",
+            "scheduled_posts",
+            "audit_logs",
         )
         snapshot: dict[str, list[dict[str, Any]]] = {}
         with db_session() as conn:
@@ -371,6 +373,54 @@ def _apply_migrations(conn: Any) -> None:
         conn.execute(
             "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
             (4, "add_users_sessions_clips_editor_timelines", now),
+        )
+
+    if 5 not in applied:
+        for tbl in ("projects", "topics"):
+            cols = {
+                r["name"]
+                for r in conn.execute(f"PRAGMA table_info({tbl})").fetchall()
+            }
+            if "user_id" not in cols:
+                conn.execute(f"ALTER TABLE {tbl} ADD COLUMN user_id TEXT;")
+
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS audit_logs (
+                id TEXT PRIMARY KEY,
+                user_id TEXT,
+                user_email TEXT,
+                action TEXT NOT NULL,
+                resource TEXT NOT NULL,
+                detail TEXT NOT NULL DEFAULT '',
+                ip_address TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS scheduled_posts (
+                id TEXT PRIMARY KEY,
+                user_id TEXT,
+                project_id TEXT,
+                title TEXT NOT NULL,
+                scheduled_date TEXT NOT NULL,
+                slot_label TEXT NOT NULL DEFAULT '10:00 AM',
+                platform TEXT NOT NULL DEFAULT 'Instagram Reels',
+                status TEXT NOT NULL DEFAULT 'scheduled',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_audit_created ON audit_logs(created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_scheduled_date ON scheduled_posts(scheduled_date ASC, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_projects_user ON projects(user_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_clips_user ON media_clips(user_id, created_at DESC);
+            """
+        )
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (5, "add_rbac_ownership_audit_logs_and_calendar", now),
         )
 
 

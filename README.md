@@ -104,3 +104,14 @@ cd backend
 
 # 4. Point Netlify NEXT_PUBLIC_API_BASE_URL to your Cloud Run HTTPS URL and trigger production deploy
 ```
+CI/CD is defined in [cloudbuild.yaml](cloudbuild.yaml) (`pytest` -> Docker build -> Artifact Registry push -> Cloud Run revision).
+
+### 7. Cloud Rollback Strategy & Estimated Monthly Cost
+- **Backend Rollback (Cloud Run):** Every deploy creates an immutable revision (`gcloud run revisions list --service=reelfactory-api --region=us-central1`). Roll back immediately without rebuilding:
+  `gcloud run services update-traffic reelfactory-api --region=us-central1 --to-revisions=<PREVIOUS_REVISION>=100`
+- **Database Safety:** Cloud SQL PostgreSQL runs automated daily backups + Point-in-Time Recovery (PITR); `migrate_sqlite_to_postgres.py` uses non-destructive `ON CONFLICT` inserts.
+- **Estimated GCP Monthly Cost (`us-central1`, light creator/SMB usage):**
+  - Cloud Run (`reelfactory-api`, scale-to-zero `min-instances=0`, `4Gi / 2 vCPU`): ~\$0–\$15/mo within free tier / pay-per-request
+  - Cloud SQL Postgres 16 (`db-f1-micro` shared core, 10 GB SSD): ~\$9–\$12/mo
+  - GCS Bucket + Cloud Tasks + Secret Manager + Artifact Registry: ~\$0–\$3/mo
+  - Private Ollama GCE VM (`e2-standard-4`, 4 vCPU / 16 GB RAM CPU, optional if only using Gemini): ~\$97/mo if running 24/7 (stop/start when idle or omit with `-SkipOllamaVm` to reduce monthly cost to ~\$12–\$25/mo)
