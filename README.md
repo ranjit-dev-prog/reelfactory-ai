@@ -71,3 +71,18 @@ Open **http://localhost:3000** in your browser.
 cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
+
+### 4. Local Ollama AI Engine (Optional / Recommended Offline Mode)
+```powershell
+winget install -e --id Ollama.Ollama
+ollama pull qwen2.5:3b
+```
+Ollama stays bound to `127.0.0.1:11434` locally (never exposed publicly) and is accessed through `/api/ai/generate`.
+
+### 5. Docker Compose Production Stack
+```powershell
+copy .env.example .env
+# Edit .env to set API_AUTH_TOKEN and optional GEMINI_API_KEY
+docker compose up -d --build
+```
+Nginx exposes the unified app on port `80` (`APP_PORT`), routing `/api/*` and `/media/*` to FastAPI and `/` to Next.js while keeping SQLite and Ollama strictly internal on `reelfactory-net`.

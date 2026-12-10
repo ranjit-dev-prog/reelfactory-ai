@@ -51,6 +51,21 @@ _GRAPHIC_SKIP_TERMS = (
     "signature",
     "blueprint",
     "sticker",
+    "wellcome",
+    "manuscript",
+    "folio",
+    "herbarium",
+    "specimen",
+    "trade card",
+    "oil on canvas",
+    "engraving",
+    "woodcut",
+    "etching",
+    "fresco",
+    "altarpiece",
+    "painting",
+    "watercolor",
+    "drawing",
 )
 
 CATEGORY_PALETTES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int], tuple[int, int, int]]] = {
@@ -62,6 +77,129 @@ CATEGORY_PALETTES: dict[str, tuple[tuple[int, int, int], tuple[int, int, int], t
     "Human Psychology": ((18, 10, 24), (52, 24, 66), (244, 114, 182)),
     "Historical Mysteries": ((20, 14, 10), (54, 38, 22), (245, 158, 11)),
     "Interesting Facts": ((10, 13, 25), (30, 41, 75), (96, 165, 250)),
+}
+
+CATEGORY_VISUAL_FALLBACKS: dict[str, list[str]] = {
+    "Artificial Intelligence": [
+        "artificial intelligence robot",
+        "supercomputer server room",
+        "microchip silicon wafer",
+        "robotics laboratory",
+        "circuit board processor",
+        "data center corridor",
+    ],
+    "Future Technology": [
+        "futuristic architecture glass",
+        "quantum computer processor",
+        "solar power plant",
+        "robotics arm factory",
+        "fiber optic light",
+        "modern observatory night",
+    ],
+    "Science": [
+        "physics laboratory experiment",
+        "laboratory microscope research",
+        "dna molecule model",
+        "laser optics physics",
+        "chemistry glass flask",
+        "particle physics detector",
+    ],
+    "Space": [
+        "nebula hubble telescope",
+        "spiral galaxy stars",
+        "mars planet surface",
+        "astronaut spacewalk earth",
+        "milky way night sky",
+        "saturn rings spacecraft",
+    ],
+    "Cybersecurity": [
+        "server rack data center",
+        "computer code monitor",
+        "fiber optic network cables",
+        "printed circuit board",
+        "ethernet switch hardware",
+        "network cables server",
+    ],
+    "Human Psychology": [
+        "human brain mri scan",
+        "person thinking silhouette",
+        "human eye iris closeup",
+        "neuron microscope brain",
+        "city street crowd",
+        "library reading lamp",
+    ],
+    "Historical Mysteries": [
+        "giza pyramid egypt",
+        "machu picchu ruins",
+        "roman colosseum ruins",
+        "ancient temple columns",
+        "ancient stone carvings",
+        "stonehenge twilight",
+    ],
+    "Interesting Facts": [
+        "earth globe from space",
+        "natural canyon landscape",
+        "aurora borealis night",
+        "deep ocean coral reef",
+        "lightning storm sky",
+        "library antique books",
+    ],
+}
+
+_TOPIC_DOMAIN_FALLBACKS: tuple[tuple[tuple[str, ...], list[str]], ...] = (
+    (
+        ("credit card", "debit card", "payment", "finance", "bank", "banking", "wallet", "money", "currency", "fintech", "crypto", "bitcoin", "stock", "invest", "loan"),
+        [
+            "credit card payment",
+            "contactless payment terminal",
+            "smartphone mobile payment",
+            "stock market exchange",
+            "banknote currency",
+            "financial district skyline",
+        ],
+    ),
+    (
+        ("cyber", "hack", "phish", "malware", "ransom", "firewall", "encrypt", "breach", "password", "secur"),
+        CATEGORY_VISUAL_FALLBACKS["Cybersecurity"],
+    ),
+    (
+        ("quantum", "chip", "semiconductor", "processor", "robot", "neural", "algorithm", "ai", "gpt", "llm"),
+        CATEGORY_VISUAL_FALLBACKS["Artificial Intelligence"],
+    ),
+    (
+        ("galaxy", "nebula", "cosmos", "planet", "star", "black hole", "telescope", "astronaut", "mars", "moon", "universe", "webb"),
+        CATEGORY_VISUAL_FALLBACKS["Space"],
+    ),
+    (
+        ("brain", "dopamine", "mind", "memory", "sleep", "dream", "psycholog", "emotion", "habit", "focus", "stress"),
+        CATEGORY_VISUAL_FALLBACKS["Human Psychology"],
+    ),
+    (
+        ("pyramid", "ancient", "egypt", "rome", "medieval", "mystery", "ruins", "temple", "relic", "civilization"),
+        CATEGORY_VISUAL_FALLBACKS["Historical Mysteries"],
+    ),
+    (
+        ("dna", "cell", "atom", "physics", "biology", "vaccine", "chemistry", "gene", "molecule", "experiment"),
+        CATEGORY_VISUAL_FALLBACKS["Science"],
+    ),
+)
+
+_SEARCH_STOP_WORDS = {
+    "the", "and", "for", "with", "that", "this", "from", "into", "about", "what",
+    "why", "how", "most", "people", "scene", "illustrating", "your", "their", "have",
+    "more", "than", "follow", "curiosity", "discover", "future", "science",
+    "cinematic", "dark", "futuristic", "editorial", "moody", "neon", "cyan", "slate",
+    "lighting", "vertical", "framing", "detail", "embedded", "text", "visual",
+    "style", "shot", "closeup", "close", "ultra", "sleek", "glowing", "vibrant",
+    "atmosphere", "dramatic", "symbolic", "depicting", "showing", "view", "image",
+    "photo", "high", "resolution", "background", "abstract", "concept",
+    "two", "opposing", "lone", "guardian", "portal", "pure", "massive", "rapidly",
+    "brightly", "subtly", "sophisticated", "minimalist", "holographic", "intertwined",
+    "against", "streams", "cascading", "across", "clashing", "shields", "before",
+    "beyond", "within", "every", "daily", "discoveries", "subscribe", "logo",
+    "floats", "floating", "flashing", "shifting", "pulsing", "pulse", "formed",
+    "framed", "question", "mark", "subtle", "interconnected", "highlights", "mid",
+    "air", "amidst", "behind", "silhouette", "activity",
 }
 
 
@@ -183,17 +321,19 @@ def render_pillow_studio_card(
     )
     overlay = overlay.filter(ImageFilter.GaussianBlur(radius=65))
     canvas = Image.alpha_composite(canvas.convert("RGBA"), overlay)
-    draw = ImageDraw.Draw(canvas)
 
-    # Subtle geometric grid + concentric rings
+    # Composite geometric grid, concentric rings, glass card, and category pill with proper alpha blending
+    ui_layer = Image.new("RGBA", (TARGET_WIDTH, TARGET_HEIGHT), (0, 0, 0, 0))
+    udraw = ImageDraw.Draw(ui_layer)
+
     grid_color = (255, 255, 255, 18)
     for gx in range(90, TARGET_WIDTH, 90):
-        draw.line([(gx, 0), (gx, TARGET_HEIGHT)], fill=grid_color, width=1)
+        udraw.line([(gx, 0), (gx, TARGET_HEIGHT)], fill=grid_color, width=1)
     for gy in range(90, TARGET_HEIGHT, 90):
-        draw.line([(0, gy), (TARGET_WIDTH, gy)], fill=grid_color, width=1)
+        udraw.line([(0, gy), (TARGET_WIDTH, gy)], fill=grid_color, width=1)
 
     for ring in (180, 290, 410):
-        draw.ellipse(
+        udraw.ellipse(
             [orb_x - ring, orb_y - ring, orb_x + ring, orb_y + ring],
             outline=(accent[0], accent[1], accent[2], 70),
             width=2,
@@ -201,7 +341,7 @@ def render_pillow_studio_card(
 
     # Center editorial glass panel (stays cleanly above bottom subtitle safe zone)
     card_left, card_top, card_right, card_bottom = 96, 420, TARGET_WIDTH - 96, 1260
-    draw.rounded_rectangle(
+    udraw.rounded_rectangle(
         [card_left, card_top, card_right, card_bottom],
         radius=36,
         fill=(10, 15, 28, 205),
@@ -209,21 +349,38 @@ def render_pillow_studio_card(
         width=3,
     )
 
-    badge_font = _load_font(28, bold=True)
-    title_font = _load_font(54, bold=True)
-    body_font = _load_font(36, bold=False)
-    meta_font = _load_font(26, bold=False)
-
-    # Category pill + Scene number
     pill_text = f"{category.upper()}  •  SCENE {scene_index + 1}/{total_scenes}"
-    draw.rounded_rectangle(
-        [card_left + 44, card_top + 44, card_left + 580, card_top + 102],
+    max_pill_w = (card_right - card_left) - 88
+    badge_font = _load_font(26, bold=True)
+    for font_size in (26, 23, 20, 18):
+        candidate_font = _load_font(font_size, bold=True)
+        bbox = udraw.textbbox((0, 0), pill_text, font=candidate_font)
+        if (bbox[2] - bbox[0]) + 48 <= max_pill_w or font_size == 18:
+            badge_font = candidate_font
+            break
+
+    bbox = udraw.textbbox((0, 0), pill_text, font=badge_font)
+    text_w = bbox[2] - bbox[0]
+    text_h = bbox[3] - bbox[1]
+    pill_x1 = card_left + 44
+    pill_y1 = card_top + 44
+    pill_x2 = min(card_right - 44, pill_x1 + text_w + 48)
+    pill_y2 = pill_y1 + max(56, text_h + 26)
+    udraw.rounded_rectangle(
+        [pill_x1, pill_y1, pill_x2, pill_y2],
         radius=20,
-        fill=(accent[0], accent[1], accent[2], 40),
-        outline=(accent[0], accent[1], accent[2], 160),
+        fill=(accent[0], accent[1], accent[2], 36),
+        outline=(accent[0], accent[1], accent[2], 180),
         width=2,
     )
-    draw.text((card_left + 68, card_top + 56), pill_text, font=badge_font, fill=accent)
+
+    canvas = Image.alpha_composite(canvas, ui_layer).convert("RGB")
+    draw = ImageDraw.Draw(canvas)
+    title_font = _load_font(54, bold=True)
+    body_font = _load_font(36, bold=False)
+
+    text_y = pill_y1 + (pill_y2 - pill_y1 - text_h) // 2 - bbox[1]
+    draw.text((pill_x1 + 24, text_y), pill_text, font=badge_font, fill=(224, 242, 254))
 
     # Topic headline
     wrapped_title = textwrap.wrap(title, width=22)[:3]
@@ -296,17 +453,15 @@ async def plan_scenes_for_script(
         "You are a visual director creating vertical 9:16 short-video storyboards. "
         "Maintain visual consistency across all scenes. Return strict JSON only."
     )
-    prompt = f"""Create exactly {scene_count} sequential visual scenes for a 9:16 vertical short video about "{topic_title}" (category: {category}).
-Consistent visual style: "{visual_style}".
-Narration segments per scene:
+    prompt = f"""Create {scene_count} sequential visual scenes for a short video about "{topic_title}" ({category}).
+Narration per scene:
 {chr(10).join(f'{i+1}. "{seg}"' for i, seg in enumerate(segments))}
 
-Return a JSON object with key "scenes" containing an array of {scene_count} objects, each with:
-- "narration_segment": exact matching narration segment
-- "visual_description": concise 1-sentence scene description
-- "image_prompt": detailed vertical 9:16 composition prompt matching the visual style, no text overlays in image
+Return JSON with key "scenes" containing {scene_count} objects (concise strings, <=14 words each):
+- "visual_description": concise 1-sentence visual shot description
+- "search_keywords": 2 to 3 English photography nouns for stock search
+- "image_prompt": short vertical composition prompt (no text overlays)
 - "camera_movement": one of {CAMERA_MOVEMENTS}
-- "visual_style": "{visual_style}"
 """
 
     parsed_scenes: list[dict[str, Any]] = []
@@ -343,11 +498,18 @@ Return a JSON object with key "scenes" containing an array of {scene_count} obje
             ai_item.get("image_prompt")
             or f"{topic_title}, {vis_desc}, {visual_style}, vertical 9:16 framing, high detail, no embedded text"
         ).strip()
+        raw_kw = ai_item.get("search_keywords")
+        kw_str = (
+            " ".join(str(x).strip() for x in raw_kw if str(x).strip())
+            if isinstance(raw_kw, list)
+            else str(raw_kw or "").strip()
+        )
         results.append(
             {
                 "scene_index": idx,
                 "narration_segment": seg,
                 "visual_description": vis_desc,
+                "search_keywords": kw_str,
                 "image_prompt": img_prompt,
                 "camera_movement": cam,
                 "visual_style": visual_style,
@@ -356,22 +518,85 @@ Return a JSON object with key "scenes" containing an array of {scene_count} obje
     return results
 
 
+def _extract_subject_words(text: str) -> list[str]:
+    seen: set[str] = set()
+    unique: list[str] = []
+    for w in re.findall(r"[A-Za-z0-9]{3,}", text):
+        low = w.lower()
+        if low in _SEARCH_STOP_WORDS or w.isdigit() or low in seen:
+            continue
+        seen.add(low)
+        unique.append(w)
+    return unique
+
+
 def _extract_search_keywords(topic_title: str, visual_description: str, scene_index: int) -> str:
-    stop = {
-        "the", "and", "for", "with", "that", "this", "from", "into", "about", "what",
-        "why", "how", "most", "people", "scene", "illustrating", "your", "their", "have",
-        "more", "than", "follow", "curiosity", "discover", "future", "science",
-    }
-    combined = f"{topic_title} {visual_description}"
-    words = [
-        w for w in re.findall(r"[A-Za-z0-9]{3,}", combined)
-        if w.lower() not in stop
-    ]
-    unique_words = list(dict.fromkeys(words))
+    unique_words = _extract_subject_words(f"{topic_title} {visual_description}")
     # Rotate extra context words across scenes to avoid fetching the exact same photo
     base = unique_words[:3]
     extra = unique_words[3 + scene_index : 5 + scene_index]
     return " ".join([*base, *extra]) or topic_title
+
+
+def _matches_domain_trigger(text: str, triggers: tuple[str, ...]) -> bool:
+    for t in triggers:
+        pattern = rf"\b{re.escape(t)}\b" if (" " in t or len(t) <= 3) else rf"\b{re.escape(t)}"
+        if re.search(pattern, text):
+            return True
+    return False
+
+
+def _find_domain_seeds(topic_title: str, visual_description: str, narration_segment: str) -> Optional[list[str]]:
+    title_lower = topic_title.lower()
+    full_context = f"{topic_title} {visual_description} {narration_segment}".lower()
+    for text in (title_lower, full_context):
+        for triggers, seeds in _TOPIC_DOMAIN_FALLBACKS:
+            if _matches_domain_trigger(text, triggers):
+                return seeds
+    return None
+
+
+def _build_visual_search_queries(
+    topic_title: str,
+    category: str,
+    visual_description: str,
+    narration_segment: str,
+    scene_index: int,
+    explicit_keywords: str = "",
+) -> list[str]:
+    """Build prioritized photo-search queries: AI keywords -> topic+visual -> domain seeds -> category seeds."""
+    candidates: list[str] = []
+
+    if explicit_keywords.strip():
+        cleaned = " ".join(_extract_subject_words(explicit_keywords)[:4])
+        if cleaned:
+            candidates.append(cleaned)
+
+    combined = _extract_search_keywords(topic_title, visual_description, scene_index)
+    if combined:
+        candidates.append(combined)
+
+    domain_seeds = _find_domain_seeds(topic_title, visual_description, narration_segment)
+    if domain_seeds:
+        candidates.append(domain_seeds[scene_index % len(domain_seeds)])
+        candidates.append(domain_seeds[(scene_index + 3) % len(domain_seeds)])
+
+    vis_words = _extract_subject_words(visual_description)
+    if len(vis_words) >= 3:
+        candidates.append(" ".join(vis_words[:3]))
+
+    cat_seeds = CATEGORY_VISUAL_FALLBACKS.get(category) or CATEGORY_VISUAL_FALLBACKS["Interesting Facts"]
+    candidates.append(cat_seeds[scene_index % len(cat_seeds)])
+    candidates.append(cat_seeds[(scene_index + 3) % len(cat_seeds)])
+
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for q in candidates:
+        norm = " ".join(q.strip().split())
+        if len(norm) >= 3 and norm.lower() not in seen:
+            seen.add(norm.lower())
+            ordered.append(norm)
+    return ordered
 
 
 def _select_nasa_asset_urls(asset_urls: list[str], fallback_links: list[dict[str, Any]]) -> list[str]:
@@ -577,31 +802,36 @@ async def acquire_scene_visual(
     source_mode: str,
     used_urls: set[str],
 ) -> tuple[Path, str, str]:
-    """Acquire or render one 1080x1920 vertical scene image cleanly without fake APIs."""
+    """Acquire or render one supersampled vertical scene image cleanly without fake APIs."""
     settings = get_settings()
     idx = int(scene["scene_index"])
     dest = settings.scenes_dir / project_id / f"scene_{idx + 1}.png"
-    query = _extract_search_keywords(topic_title, scene.get("visual_description", ""), idx)
+    queries = _build_visual_search_queries(
+        topic_title=topic_title,
+        category=category,
+        visual_description=str(scene.get("visual_description") or ""),
+        narration_segment=str(scene.get("narration_segment") or ""),
+        scene_index=idx,
+        explicit_keywords=str(scene.get("search_keywords") or ""),
+    )
 
     if source_mode == "huggingface":
         await generate_huggingface_image(scene["image_prompt"], dest)
         return dest, "huggingface", f"Hugging Face ({settings.hf_image_model})"
 
     if source_mode == "nasa":
-        hit = await fetch_nasa_image(query, dest, used_urls)
-        if not hit:
-            hit = await fetch_nasa_image(topic_title, dest, used_urls)
-        if hit:
-            return hit[0], "nasa_api", hit[2]
-        raise AIProviderError(f"No NASA public domain images found for '{query}'.")
+        for q in [*queries[:3], topic_title]:
+            hit = await fetch_nasa_image(q, dest, used_urls)
+            if hit:
+                return hit[0], "nasa_api", hit[2]
+        raise AIProviderError(f"No NASA public domain images found for '{queries[0] if queries else topic_title}'.")
 
     if source_mode == "wikimedia":
-        hit = await fetch_wikimedia_image(query, dest, used_urls)
-        if not hit:
-            hit = await fetch_wikimedia_image(topic_title, dest, used_urls)
-        if hit:
-            return hit[0], "wikimedia", hit[2]
-        raise AIProviderError(f"No Wikimedia Commons images found for '{query}'.")
+        for q in [*queries[:4], topic_title]:
+            hit = await fetch_wikimedia_image(q, dest, used_urls)
+            if hit:
+                return hit[0], "wikimedia", hit[2]
+        raise AIProviderError(f"No Wikimedia Commons images found for '{queries[0] if queries else topic_title}'.")
 
     if source_mode == "auto_free":
         if settings.hf_api_token:
@@ -611,12 +841,18 @@ async def acquire_scene_visual(
             except Exception:
                 pass
         if category in ("Space", "Science", "Future Technology"):
-            hit = await fetch_nasa_image(query, dest, used_urls)
+            for q in queries[:3]:
+                hit = await fetch_nasa_image(q, dest, used_urls)
+                if hit:
+                    return hit[0], "nasa_api", hit[2]
+        for q in queries[:6]:
+            hit = await fetch_wikimedia_image(q, dest, used_urls)
+            if hit:
+                return hit[0], "wikimedia", hit[2]
+        for q in queries[-2:]:
+            hit = await fetch_nasa_image(q, dest, used_urls)
             if hit:
                 return hit[0], "nasa_api", hit[2]
-        hit = await fetch_wikimedia_image(query, dest, used_urls)
-        if hit:
-            return hit[0], "wikimedia", hit[2]
 
     # Reliable zero-cost local Pillow studio fallback (never pretends to be AI diffusion)
     render_pillow_studio_card(

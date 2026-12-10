@@ -14,14 +14,17 @@ from pydantic import BaseModel, Field
 BASE_DIR = Path(__file__).resolve().parent.parent
 ROOT_DIR = BASE_DIR.parent
 
-# Load .env from backend/.env or project root .env if present
 for env_candidate in (BASE_DIR / ".env", ROOT_DIR / ".env"):
     if env_candidate.exists():
         load_dotenv(env_candidate, override=False)
 
 
+def _env_path(key: str, default: Path) -> Path:
+    return Path(os.getenv(key, str(default))).resolve()
+
+
 class Settings(BaseModel):
-    """Runtime settings loaded from environment variables."""
+    """Runtime settings dynamically resolved from environment variables."""
 
     app_name: str = "ReelFactory AI"
     api_prefix: str = "/api"
@@ -33,16 +36,18 @@ class Settings(BaseModel):
 
     # Storage paths
     storage_dir: Path = Field(
-        default_factory=lambda: Path(os.getenv("STORAGE_DIR", str(BASE_DIR / "storage"))).resolve()
+        default_factory=lambda: _env_path("STORAGE_DIR", BASE_DIR / "storage")
     )
     database_path: Path = Field(
-        default_factory=lambda: Path(
-            os.getenv("DATABASE_PATH", str(BASE_DIR / "storage" / "reelfactory.db"))
-        ).resolve()
+        default_factory=lambda: _env_path(
+            "DATABASE_PATH", BASE_DIR / "storage" / "reelfactory.db"
+        )
     )
 
     # Optional AI / Media APIs (all optional, never mandatory)
-    gemini_api_key: str = Field(default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip())
+    gemini_api_key: str = Field(
+        default_factory=lambda: os.getenv("GEMINI_API_KEY", "").strip()
+    )
     gemini_model: str = Field(
         default_factory=lambda: os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
     )
@@ -52,29 +57,104 @@ class Settings(BaseModel):
     ollama_model: str = Field(
         default_factory=lambda: os.getenv("OLLAMA_MODEL", "qwen2.5:3b").strip()
     )
-    hf_api_token: str = Field(default_factory=lambda: os.getenv("HF_API_TOKEN", "").strip())
+    hf_api_token: str = Field(
+        default_factory=lambda: os.getenv("HF_API_TOKEN", "").strip()
+    )
     hf_image_model: str = Field(
         default_factory=lambda: os.getenv(
             "HF_IMAGE_MODEL", "black-forest-labs/FLUX.1-schnell"
         ).strip()
     )
 
-    # Speech & Audio & Video processing
-    whisper_model: str = Field(default_factory=lambda: os.getenv("WHISPER_MODEL", "tiny.en").strip())
+    # Speech, Audio & Video processing
+    whisper_model: str = Field(
+        default_factory=lambda: os.getenv("WHISPER_MODEL", "tiny.en").strip()
+    )
     whisper_compute_type: str = Field(
         default_factory=lambda: os.getenv("WHISPER_COMPUTE_TYPE", "int8").strip()
     )
     ffmpeg_timeout_seconds: int = Field(
         default_factory=lambda: int(os.getenv("FFMPEG_TIMEOUT_SECONDS", "300"))
     )
-    max_upload_mb: int = Field(default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "15")))
+    max_upload_mb: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_UPLOAD_MB", "15"))
+    )
+    max_video_upload_mb: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_VIDEO_UPLOAD_MB", "100"))
+    )
     temp_retention_hours: int = Field(
         default_factory=lambda: int(os.getenv("TEMP_RETENTION_HOURS", "24"))
     )
-    ffmpeg_path_override: str = Field(default_factory=lambda: os.getenv("FFMPEG_PATH", "").strip())
-    ffprobe_path_override: str = Field(default_factory=lambda: os.getenv("FFPROBE_PATH", "").strip())
+    ffmpeg_path_override: str = Field(
+        default_factory=lambda: os.getenv("FFMPEG_PATH", "").strip()
+    )
+    ffprobe_path_override: str = Field(
+        default_factory=lambda: os.getenv("FFPROBE_PATH", "").strip()
+    )
 
-    # Derived directories
+    # Security, AI gateway, timeouts & rate limiting
+    api_auth_token: str = Field(
+        default_factory=lambda: os.getenv("API_AUTH_TOKEN", "").strip()
+    )
+    require_user_auth: bool = Field(
+        default_factory=lambda: os.getenv("REQUIRE_USER_AUTH", "false").strip().lower() in ("1", "true", "yes")
+    )
+    ollama_api_key: str = Field(
+        default_factory=lambda: os.getenv("OLLAMA_API_KEY", "").strip()
+    )
+    ollama_timeout_seconds: int = Field(
+        default_factory=lambda: int(os.getenv("OLLAMA_TIMEOUT_SECONDS", "120"))
+    )
+    ollama_max_retries: int = Field(
+        default_factory=lambda: int(os.getenv("OLLAMA_MAX_RETRIES", "2"))
+    )
+    ai_rate_limit_per_minute: int = Field(
+        default_factory=lambda: int(os.getenv("AI_RATE_LIMIT_PER_MINUTE", "30"))
+    )
+    max_ai_prompt_chars: int = Field(
+        default_factory=lambda: int(os.getenv("MAX_AI_PROMPT_CHARS", "8000"))
+    )
+
+    # Optional Cloud Object Storage (Cloudflare R2 / AWS S3 compatible)
+    s3_endpoint_url: str = Field(
+        default_factory=lambda: os.getenv("S3_ENDPOINT_URL", "").strip()
+    )
+    s3_bucket: str = Field(
+        default_factory=lambda: os.getenv("S3_BUCKET", "").strip()
+    )
+    s3_access_key_id: str = Field(
+        default_factory=lambda: os.getenv("S3_ACCESS_KEY_ID", "").strip()
+    )
+    s3_secret_access_key: str = Field(
+        default_factory=lambda: os.getenv("S3_SECRET_ACCESS_KEY", "").strip()
+    )
+    s3_region: str = Field(
+        default_factory=lambda: os.getenv("S3_REGION", "auto").strip()
+    )
+    s3_public_base_url: str = Field(
+        default_factory=lambda: os.getenv("S3_PUBLIC_BASE_URL", "").strip()
+    )
+
+    # Optional External AI / Video Model Keys (never simulated when absent)
+    openai_api_key: str = Field(
+        default_factory=lambda: os.getenv("OPENAI_API_KEY", "").strip()
+    )
+    openai_model: str = Field(
+        default_factory=lambda: os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip()
+    )
+    runway_api_key: str = Field(
+        default_factory=lambda: os.getenv("RUNWAY_API_KEY", "").strip()
+    )
+    kling_api_key: str = Field(
+        default_factory=lambda: os.getenv("KLING_API_KEY", "").strip()
+    )
+    luma_api_key: str = Field(
+        default_factory=lambda: os.getenv("LUMA_API_KEY", "").strip()
+    )
+    replicate_api_token: str = Field(
+        default_factory=lambda: os.getenv("REPLICATE_API_TOKEN", "").strip()
+    )
+
     @property
     def uploads_dir(self) -> Path:
         return self.storage_dir / "uploads"
@@ -111,6 +191,14 @@ class Settings(BaseModel):
     def logs_dir(self) -> Path:
         return self.storage_dir / "logs"
 
+    @property
+    def clips_dir(self) -> Path:
+        return self.storage_dir / "clips"
+
+    @property
+    def editor_dir(self) -> Path:
+        return self.storage_dir / "editor"
+
     def ensure_directories(self) -> None:
         for directory in (
             self.storage_dir,
@@ -123,6 +211,8 @@ class Settings(BaseModel):
             self.thumbnails_dir,
             self.temp_dir,
             self.logs_dir,
+            self.clips_dir,
+            self.editor_dir,
         ):
             directory.mkdir(parents=True, exist_ok=True)
 
@@ -145,7 +235,9 @@ def resolve_ffmpeg_executable(override: str = "") -> Optional[str]:
     return None
 
 
-def resolve_ffprobe_executable(override: str = "", ffmpeg_exe: Optional[str] = None) -> Optional[str]:
+def resolve_ffprobe_executable(
+    override: str = "", ffmpeg_exe: Optional[str] = None
+) -> Optional[str]:
     """Find ffprobe from override, system PATH, or sibling to ffmpeg."""
     if override and Path(override).exists():
         return str(Path(override).resolve())

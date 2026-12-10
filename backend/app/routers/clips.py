@@ -1,0 +1,170 @@
+"""Clip library management (video & image uploads, metadata probe, AI auto-arrangement)."""
+
+from __future__ import annotations
+
+import uuid
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
+
+from app.config import get_settings
+from app.database import db_session, utc_now_iso
+from app.models import ClipAutoArrangeRequest, MediaClipOut, TimelineClipSegment
+from app.security import enforce_ai_rate_limit
+from app.services.ai_provider import AIProviderError
+from app.services.project_repo import _storage_url
+from app.services.storage_service import storage_manager
+from app.services.video_editor_service import (
+    auto_arrange_clips,
+    extract_media_thumbnail,
+    probe_media_metadata,
+)
+
+router = APIRouter(prefix="/clips", tags=["clips"])
+
+VIDEO_EXTS = {".mp4", ".mov", ".webm", ".mkv"}
+IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def _row_to_clip(row) -> MediaClipOut:
+    return MediaClipOut(
+        id=row["id"],
+        title=row["title"],
+        filename=row["filename"],
+        media_type=row["media_type"],
+        media_url=_storage_url(row["file_path"]),
+        thumbnail_url=_storage_url(row["thumbnail_path"]),
+        storage_key=row["storage_key"],
+        duration_sec=float(row["duration_sec"]),
+        width=int(row["width"]),
+        height=int(row["height"]),
+        fps=float(row["fps"]),
+        has_audio=bool(row["has_audio"]),
+        tags=row["tags"] or "",
+        created_at=row["created_at"],
+    )
+
+
+@router.get("", response_model=list[MediaClipOut])
+def list_clips() -> list[MediaClipOut]:
+    with db_session() as conn:
+        rows = conn.execute("SELECT * FROM media_clips ORDER BY created_at DESC").fetchall()
+    return [_row_to_clip(r) for r in rows]
+
+
+@router.post("/upload", response_model=MediaClipOut)
+async def upload_media_clip(
+    file: UploadFile = File(...),
+    title: str = Form(default=""),
+    tags: str = Form(default=""),
+) -> MediaClipOut:
+    settings = get_settings()
+    ext = Path(file.filename or "").suffix.lower()
+    if ext not in VIDEO_EXTS and ext not in IMAGE_EXTS:
+        raise HTTPException(
+            status_code=400,
+            detail="Unsupported media format. Upload MP4, MOV, WebM, MKV, PNG, JPG, or WebP.",
+        )
+
+    media_type = "video" if ext in VIDEO_EXTS else "image"
+    max_mb = settings.max_video_upload_mb if media_type == "video" else settings.max_upload_mb
+    raw = await file.read()
+    if not raw or len(raw) > max_mb * 1024 * 1024:
+        raise HTTPException(
+            status_code=400,
+            detail=f"File must be non-empty and under {max_mb} MB.",
+        )
+
+    clip_id = str(uuid.uuid4())
+    dest_file = settings.clips_dir / f"{clip_id}{ext}"
+    dest_file.write_bytes(raw)
+    thumb_png = settings.thumbnails_dir / f"clip_{clip_id}.png"
+
+    try:
+        meta = probe_media_metadata(dest_file, media_type)
+        extract_media_thumbnail(dest_file, media_type, thumb_png, meta["duration_sec"])
+    except Exception as exc:
+        dest_file.unlink(missing_ok=True)
+        thumb_png.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"Invalid or corrupt media clip: {exc}") from exc
+
+    clip_title = (title or Path(file.filename or "Untitled Clip").stem).strip()[:120]
+    storage_key = f"clips/{clip_id}{ext}"
+    storage_manager.upload_file(
+        dest_file,
+        storage_key,
+        content_type="video/mp4" if media_type == "video" else "image/png",
+    )
+
+    now = utc_now_iso()
+    with db_session() as conn:
+        conn.execute(
+            """
+            INSERT INTO media_clips (
+                id, title, filename, media_type, file_path, thumbnail_path, storage_key,
+                duration_sec, width, height, fps, has_audio, tags, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                clip_id,
+                clip_title,
+                file.filename or dest_file.name,
+                media_type,
+                str(dest_file),
+                str(thumb_png),
+                storage_key,
+                meta["duration_sec"],
+                meta["width"],
+                meta["height"],
+                meta["fps"],
+                int(meta["has_audio"]),
+                tags.strip()[:120],
+                now,
+            ),
+        )
+        row = conn.execute("SELECT * FROM media_clips WHERE id = ?", (clip_id,)).fetchone()
+    return _row_to_clip(row)
+
+
+@router.post("/auto-arrange", dependencies=[Depends(enforce_ai_rate_limit)])
+async def auto_arrange_selected_clips(req: ClipAutoArrangeRequest) -> dict[str, object]:
+    with db_session() as conn:
+        rows = [
+            dict(r)
+            for cid in req.clip_ids
+            if (r := conn.execute("SELECT * FROM media_clips WHERE id = ?", (cid,)).fetchone()) is not None
+        ]
+    if not rows:
+        raise HTTPException(status_code=404, detail="No valid clips found for the requested IDs.")
+
+    try:
+        segments, engine = await auto_arrange_clips(
+            topic_title=req.topic_title,
+            script_text=req.script_text or req.topic_title,
+            clips=rows,
+            target_duration_sec=req.target_duration_sec,
+            provider=req.provider,
+        )
+    except AIProviderError as exc:
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+
+    return {
+        "engine_used": engine,
+        "segments": [s.model_dump() for s in segments],
+    }
+
+
+@router.delete("/{clip_id}")
+def delete_media_clip(clip_id: str) -> dict[str, bool]:
+    with db_session() as conn:
+        row = conn.execute("SELECT * FROM media_clips WHERE id = ?", (clip_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Clip not found.")
+        file_path = row["file_path"]
+        thumb_path = row["thumbnail_path"]
+        conn.execute("DELETE FROM media_clips WHERE id = ?", (clip_id,))
+    if file_path:
+        Path(file_path).unlink(missing_ok=True)
+    if thumb_path:
+        Path(thumb_path).unlink(missing_ok=True)
+    return {"deleted": True}

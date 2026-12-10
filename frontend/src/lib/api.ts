@@ -1,8 +1,12 @@
+const rawDefaultApiBase = process.env.NEXT_PUBLIC_API_BASE_URL;
 const DEFAULT_API_BASE = (
-  process.env.NEXT_PUBLIC_API_BASE_URL || "http://127.0.0.1:8000"
+  rawDefaultApiBase === "same-origin" || rawDefaultApiBase === ""
+    ? ""
+    : rawDefaultApiBase ?? "http://127.0.0.1:8000"
 ).replace(/\/+$/, "");
 
 const API_BASE_STORAGE_KEY = "reelfactory_api_base";
+const API_TOKEN_STORAGE_KEY = "reelfactory_api_token";
 
 export const API_BASE = DEFAULT_API_BASE;
 
@@ -30,10 +34,38 @@ export function setApiBase(url: string): void {
   }
 }
 
+export function getApiToken(): string {
+  if (typeof window !== "undefined") {
+    try {
+      return window.localStorage.getItem(API_TOKEN_STORAGE_KEY)?.trim() || "";
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}
+
+export function setApiToken(token: string): void {
+  if (typeof window === "undefined") return;
+  const cleaned = token.trim();
+  if (cleaned) {
+    window.localStorage.setItem(API_TOKEN_STORAGE_KEY, cleaned);
+  } else {
+    window.localStorage.removeItem(API_TOKEN_STORAGE_KEY);
+  }
+}
+
+export function appendAuthQuery(url: string): string {
+  const token = getApiToken();
+  if (!token) return url;
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}token=${encodeURIComponent(token)}`;
+}
+
 export function mediaUrl(path?: string | null): string | null {
   if (!path) return null;
-  if (path.startsWith("http://") || path.startsWith("https://")) return path;
-  return `${getApiBase()}${path}`;
+  if (path.startsWith("http://") || path.startsWith("https://")) return appendAuthQuery(path);
+  return appendAuthQuery(`${getApiBase()}${path}`);
 }
 
 export interface FreeTierNotice {
@@ -45,12 +77,16 @@ export interface FreeTierNotice {
 
 export interface SystemStatus {
   app_name: string;
+  auth_required?: boolean;
+  storage_backend?: string;
   ffmpeg_available: boolean;
   ffmpeg_path?: string | null;
   ffprobe_available: boolean;
   gemini_configured: boolean;
   gemini_model: string;
   ollama_reachable: boolean;
+  ollama_configured_model?: string;
+  ollama_model_ready?: boolean;
   ollama_models: string[];
   hf_configured: boolean;
   edge_tts_installed: boolean;
@@ -58,6 +94,106 @@ export interface SystemStatus {
   faster_whisper_installed: boolean;
   whisper_model: string;
   free_tier_limitations: FreeTierNotice[];
+}
+
+export interface OllamaHealth {
+  reachable: boolean;
+  configured_model: string;
+  model_available: boolean;
+  installed_models: string[];
+  version?: string | null;
+  recommended_model: string;
+  error?: string | null;
+}
+
+export interface AiGenerateResult {
+  model: string;
+  response: string;
+  engine_used: string;
+  done_reason?: string | null;
+}
+
+export interface AuthUser {
+  id: string;
+  email: string;
+  name: string;
+  role: string;
+  created_at: string;
+}
+
+export interface AuthStatusResponse {
+  auth_required: boolean;
+  user_auth_enabled: boolean;
+  authenticated: boolean;
+  user?: AuthUser | null;
+}
+
+export interface AuthResponse {
+  access_token: string;
+  token_type: string;
+  user: AuthUser;
+}
+
+export interface AiProviderStatus {
+  id: string;
+  name: string;
+  model: string;
+  capabilities: string[];
+  available: boolean;
+  status: string;
+  estimated_cost: string;
+  notes: string;
+}
+
+export interface MediaClip {
+  id: string;
+  title: string;
+  filename: string;
+  media_type: "video" | "image";
+  media_url?: string | null;
+  thumbnail_url?: string | null;
+  storage_key?: string | null;
+  duration_sec: number;
+  width: number;
+  height: number;
+  fps: number;
+  has_audio: boolean;
+  tags: string;
+  created_at: string;
+}
+
+export interface TimelineClipSegment {
+  clip_id: string;
+  trim_start: number;
+  trim_end?: number | null;
+  speed: number;
+  transition: "fade" | "wipeleft" | "smoothleft" | "fadeblack" | "slideleft";
+  text_label: string;
+}
+
+export interface EditorTimeline {
+  id: string;
+  title: string;
+  aspect_ratio: "9:16" | "16:9" | "1:1";
+  export_preset: "high" | "balanced" | "compact";
+  color_preset: "none" | "cinematic_cool" | "warm_contrast" | "vibrant_pop" | "mono_noir";
+  text_overlay_text: string;
+  text_overlay_position: "top" | "center" | "bottom";
+  watermark_enabled: boolean;
+  watermark_text: string;
+  music_track: string;
+  music_volume: number;
+  clips: TimelineClipSegment[];
+  status: string;
+  progress: number;
+  current_step: string;
+  output_url?: string | null;
+  thumbnail_url?: string | null;
+  storage_url?: string | null;
+  output_duration_sec?: number | null;
+  error_message?: string | null;
+  created_at: string;
+  updated_at: string;
 }
 
 export interface BrandSettings {
@@ -184,6 +320,7 @@ export const TOPIC_CATEGORIES = [
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const base = getApiBase();
+  const token = getApiToken();
   let res: Response;
   try {
     res = await fetch(`${base}/api${path}`, {
@@ -192,6 +329,7 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
         ...(options?.body instanceof FormData
           ? {}
           : { "Content-Type": "application/json" }),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
         ...(options?.headers || {}),
       },
       cache: "no-store",
@@ -225,7 +363,61 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
 
 export const api = {
   getSystemStatus: () => request<SystemStatus>("/system/status"),
+  getOllamaHealth: () => request<OllamaHealth>("/system/ollama/health"),
   runCleanup: () => request<{ removed_temp_items: number }>("/system/cleanup", { method: "POST" }),
+  backupDatabase: () => request<{ status: string; backup_path: string }>("/system/backup", { method: "POST" }),
+  generateAiGateway: (payload: { prompt: string; system_instruction?: string; temperature?: number }) =>
+    request<AiGenerateResult>("/ai/generate", {
+      method: "POST",
+      body: JSON.stringify({ ...payload, stream: false }),
+    }),
+  streamAiGateway: async (
+    payload: { prompt: string; system_instruction?: string; temperature?: number },
+    onChunk: (token: string, model: string) => void
+  ): Promise<void> => {
+    const base = getApiBase();
+    const token = getApiToken();
+    const res = await fetch(`${base}/api/ai/generate`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ ...payload, stream: true }),
+      cache: "no-store",
+    });
+    if (!res.ok) {
+      let detail = `Stream request failed (${res.status})`;
+      try {
+        const err = await res.json();
+        if (err?.detail) detail = typeof err.detail === "string" ? err.detail : JSON.stringify(err.detail);
+      } catch {
+        // ignore
+      }
+      throw new Error(detail);
+    }
+    const reader = res.body?.getReader();
+    if (!reader) throw new Error("Streaming response body is unavailable.");
+    const decoder = new TextDecoder();
+    let buffer = "";
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop() || "";
+      for (const line of lines) {
+        if (!line.startsWith("data: ")) continue;
+        try {
+          const parsed = JSON.parse(line.slice(6));
+          if (parsed.error) throw new Error(parsed.error);
+          if (parsed.token) onChunk(parsed.token, parsed.model || "");
+        } catch (err) {
+          if (err instanceof Error && !err.message.includes("JSON")) throw err;
+        }
+      }
+    }
+  },
 
   getBrand: () => request<BrandSettings>("/brand"),
   updateBrand: (payload: BrandSettings) =>
@@ -382,6 +574,9 @@ export const api = {
       sfx_enabled: boolean;
       burn_subtitles: boolean;
       include_watermark: boolean;
+      aspect_ratio?: "9:16" | "16:9" | "1:1";
+      color_preset?: "none" | "cinematic_cool" | "warm_contrast" | "vibrant_pop" | "mono_noir";
+      export_preset?: "high" | "balanced" | "compact";
     }
   ) =>
     request<JobStatus>(`/projects/${projectId}/render`, {
@@ -389,5 +584,68 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getJob: (projectId: string) => request<JobStatus | null>(`/projects/${projectId}/job`),
-  downloadUrl: (projectId: string) => `${getApiBase()}/api/projects/${projectId}/download`,
+  downloadUrl: (projectId: string) =>
+    appendAuthQuery(`${getApiBase()}/api/projects/${projectId}/download`),
+
+  getAuthStatus: () => request<AuthStatusResponse>("/auth/status"),
+  register: (payload: { name: string; email: string; password: string }) =>
+    request<AuthResponse>("/auth/register", { method: "POST", body: JSON.stringify(payload) }),
+  login: (payload: { email: string; password: string }) =>
+    request<AuthResponse>("/auth/login", { method: "POST", body: JSON.stringify(payload) }),
+  logout: () => request<{ logged_out: boolean }>("/auth/logout", { method: "POST" }),
+
+  listAiProviders: () => request<AiProviderStatus[]>("/ai/providers"),
+
+  listClips: () => request<MediaClip[]>("/clips"),
+  uploadClip: (file: File, title?: string, tags?: string) => {
+    const fd = new FormData();
+    fd.append("file", file);
+    if (title) fd.append("title", title);
+    if (tags) fd.append("tags", tags);
+    return request<MediaClip>("/clips/upload", { method: "POST", body: fd });
+  },
+  autoArrangeClips: (payload: {
+    topic_title: string;
+    script_text?: string;
+    clip_ids: string[];
+    target_duration_sec?: number;
+    provider?: string;
+  }) =>
+    request<{ engine_used: string; segments: TimelineClipSegment[] }>("/clips/auto-arrange", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteClip: (clipId: string) =>
+    request<{ deleted: boolean }>(`/clips/${clipId}`, { method: "DELETE" }),
+
+  listTimelines: () => request<EditorTimeline[]>("/editor/timelines"),
+  getTimeline: (timelineId: string) => request<EditorTimeline>(`/editor/timelines/${timelineId}`),
+  createTimeline: (payload: {
+    title: string;
+    aspect_ratio?: EditorTimeline["aspect_ratio"];
+    export_preset?: EditorTimeline["export_preset"];
+    color_preset?: EditorTimeline["color_preset"];
+    text_overlay_text?: string;
+    text_overlay_position?: EditorTimeline["text_overlay_position"];
+    watermark_enabled?: boolean;
+    watermark_text?: string;
+    music_track?: string;
+    music_volume?: number;
+    clips?: TimelineClipSegment[];
+  }) =>
+    request<EditorTimeline>("/editor/timelines", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  updateTimeline: (timelineId: string, payload: Partial<EditorTimeline>) =>
+    request<EditorTimeline>(`/editor/timelines/${timelineId}`, {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    }),
+  deleteTimeline: (timelineId: string) =>
+    request<{ deleted: boolean }>(`/editor/timelines/${timelineId}`, { method: "DELETE" }),
+  renderTimeline: (timelineId: string) =>
+    request<EditorTimeline>(`/editor/timelines/${timelineId}/render`, { method: "POST" }),
+  timelineDownloadUrl: (timelineId: string) =>
+    appendAuthQuery(`${getApiBase()}/api/editor/timelines/${timelineId}/download`),
 };

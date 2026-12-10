@@ -35,12 +35,16 @@ class FreeTierNotice(BaseModel):
 
 class SystemStatusResponse(BaseModel):
     app_name: str
+    auth_required: bool = False
+    storage_backend: str = "local_persistent"
     ffmpeg_available: bool
     ffmpeg_path: Optional[str] = None
     ffprobe_available: bool
     gemini_configured: bool
     gemini_model: str
     ollama_reachable: bool
+    ollama_configured_model: str = "qwen2.5:3b"
+    ollama_model_ready: bool = False
     ollama_models: list[str] = Field(default_factory=list)
     hf_configured: bool
     edge_tts_installed: bool
@@ -48,6 +52,66 @@ class SystemStatusResponse(BaseModel):
     faster_whisper_installed: bool
     whisper_model: str
     free_tier_limitations: list[FreeTierNotice]
+
+
+class AuthRegisterRequest(BaseModel):
+    name: str = Field(min_length=2, max_length=80)
+    email: str = Field(min_length=5, max_length=160)
+    password: str = Field(min_length=6, max_length=128)
+
+
+class AuthLoginRequest(BaseModel):
+    email: str = Field(min_length=5, max_length=160)
+    password: str = Field(min_length=1, max_length=128)
+
+
+class UserOut(BaseModel):
+    id: str
+    email: str
+    name: str
+    role: str
+    created_at: str
+
+
+class AuthResponse(BaseModel):
+    access_token: str
+    token_type: str = "bearer"
+    user: UserOut
+
+
+class AiProviderStatusOut(BaseModel):
+    id: str
+    name: str
+    model: str
+    capabilities: list[str]
+    available: bool
+    status: str
+    estimated_cost: str
+    notes: str
+
+
+class OllamaHealthResponse(BaseModel):
+    reachable: bool
+    configured_model: str
+    model_available: bool
+    installed_models: list[str] = Field(default_factory=list)
+    version: Optional[str] = None
+    recommended_model: str = "qwen2.5:3b"
+    error: Optional[str] = None
+
+
+class AiGenerateRequest(BaseModel):
+    prompt: str = Field(min_length=1, max_length=8000)
+    system_instruction: Optional[str] = Field(default=None, max_length=2000)
+    temperature: float = Field(default=0.7, ge=0.0, le=1.5)
+    stream: bool = False
+
+
+class AiGenerateResponse(BaseModel):
+    model: str
+    response: str
+    engine_used: str
+    done_reason: Optional[str] = None
 
 
 class BrandSettingsModel(BaseModel):
@@ -143,6 +207,7 @@ class SceneOut(BaseModel):
     scene_index: int
     narration_segment: str
     visual_description: str
+    search_keywords: str = ""
     image_prompt: str
     camera_movement: str
     visual_style: str
@@ -183,12 +248,21 @@ class SubtitleGenerateRequest(BaseModel):
     max_words_per_line: int = Field(default=4, ge=2, le=8)
 
 
+ASPECT_RATIOS = ["9:16", "16:9", "1:1"]
+EXPORT_PRESETS = ["high", "balanced", "compact"]
+COLOR_PRESETS = ["none", "cinematic_cool", "warm_contrast", "vibrant_pop", "mono_noir"]
+TEXT_POSITIONS = ["top", "center", "bottom"]
+
+
 class RenderRequest(BaseModel):
     music_track: str = "ambient_deep_space"
     music_volume: float = Field(default=0.14, ge=0.0, le=0.5)
     sfx_enabled: bool = True
     burn_subtitles: bool = True
     include_watermark: bool = False
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    color_preset: Literal["none", "cinematic_cool", "warm_contrast", "vibrant_pop", "mono_noir"] = "none"
+    export_preset: Literal["high", "balanced", "compact"] = "high"
 
 
 class JobOut(BaseModel):
@@ -232,5 +306,92 @@ class ProjectOut(BaseModel):
     error_message: Optional[str] = None
     scenes: list[SceneOut] = Field(default_factory=list)
     latest_job: Optional[JobOut] = None
+    created_at: str
+    updated_at: str
+
+
+class MediaClipOut(BaseModel):
+    id: str
+    title: str
+    filename: str
+    media_type: Literal["video", "image"]
+    media_url: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    storage_key: Optional[str] = None
+    duration_sec: float
+    width: int
+    height: int
+    fps: float
+    has_audio: bool
+    tags: str = ""
+    created_at: str
+
+
+class TimelineClipSegment(BaseModel):
+    clip_id: str
+    trim_start: float = Field(default=0.0, ge=0.0)
+    trim_end: Optional[float] = Field(default=None, gt=0.0)
+    speed: float = Field(default=1.0, ge=0.5, le=2.0)
+    transition: Literal["fade", "wipeleft", "smoothleft", "fadeblack", "slideleft"] = "fade"
+    text_label: str = Field(default="", max_length=80)
+
+
+class ClipAutoArrangeRequest(BaseModel):
+    topic_title: str = Field(min_length=2, max_length=180)
+    script_text: Optional[str] = Field(default=None, max_length=4000)
+    clip_ids: list[str] = Field(min_length=1)
+    target_duration_sec: int = Field(default=30, ge=6, le=90)
+    provider: Literal["auto", "gemini", "ollama", "rule_based"] = "auto"
+
+
+class EditorTimelineCreateRequest(BaseModel):
+    title: str = Field(min_length=2, max_length=160)
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    export_preset: Literal["high", "balanced", "compact"] = "high"
+    color_preset: Literal["none", "cinematic_cool", "warm_contrast", "vibrant_pop", "mono_noir"] = "none"
+    text_overlay_text: str = Field(default="", max_length=120)
+    text_overlay_position: Literal["top", "center", "bottom"] = "top"
+    watermark_enabled: bool = False
+    watermark_text: str = Field(default="", max_length=60)
+    music_track: str = "ambient_deep_space"
+    music_volume: float = Field(default=0.14, ge=0.0, le=0.5)
+    clips: list[TimelineClipSegment] = Field(default_factory=list)
+
+
+class EditorTimelineUpdateRequest(BaseModel):
+    title: Optional[str] = Field(default=None, min_length=2, max_length=160)
+    aspect_ratio: Optional[Literal["9:16", "16:9", "1:1"]] = None
+    export_preset: Optional[Literal["high", "balanced", "compact"]] = None
+    color_preset: Optional[Literal["none", "cinematic_cool", "warm_contrast", "vibrant_pop", "mono_noir"]] = None
+    text_overlay_text: Optional[str] = Field(default=None, max_length=120)
+    text_overlay_position: Optional[Literal["top", "center", "bottom"]] = None
+    watermark_enabled: Optional[bool] = None
+    watermark_text: Optional[str] = Field(default=None, max_length=60)
+    music_track: Optional[str] = None
+    music_volume: Optional[float] = Field(default=None, ge=0.0, le=0.5)
+    clips: Optional[list[TimelineClipSegment]] = None
+
+
+class EditorTimelineOut(BaseModel):
+    id: str
+    title: str
+    aspect_ratio: str
+    export_preset: str
+    color_preset: str
+    text_overlay_text: str
+    text_overlay_position: str
+    watermark_enabled: bool
+    watermark_text: str
+    music_track: str
+    music_volume: float
+    clips: list[TimelineClipSegment]
+    status: str
+    progress: int
+    current_step: str
+    output_url: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    storage_url: Optional[str] = None
+    output_duration_sec: Optional[float] = None
+    error_message: Optional[str] = None
     created_at: str
     updated_at: str

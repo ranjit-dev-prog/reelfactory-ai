@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.database import db_session, utc_now_iso
 from app.models import (
@@ -13,6 +13,7 @@ from app.models import (
     TopicGenerateRequest,
     TopicOut,
 )
+from app.security import enforce_ai_rate_limit
 from app.services.ai_provider import AIProviderError
 from app.services.topic_service import generate_topics, normalize_title
 
@@ -53,7 +54,7 @@ def list_topics(category: str | None = None) -> list[TopicOut]:
         ]
 
 
-@router.post("/generate", response_model=list[TopicOut])
+@router.post("/generate", response_model=list[TopicOut], dependencies=[Depends(enforce_ai_rate_limit)])
 async def discover_topics(req: TopicGenerateRequest) -> list[TopicOut]:
     try:
         return await generate_topics(

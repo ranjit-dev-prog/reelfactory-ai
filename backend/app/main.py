@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+import inspect
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.staticfiles import StaticFiles
+from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import get_settings
 from app.database import init_db
-from app.routers import brand, pipeline, projects, system, topics
+from app.routers import ai, auth, brand, clips, editor, pipeline, projects, system, topics
+from app.security import require_api_auth
+from app.services.job_manager import recover_stale_jobs
 from app.services.project_repo import cleanup_old_temp_files
+
+logger = logging.getLogger("reelfactory.api")
 
 
 def _configure_logging() -> None:
@@ -33,6 +39,9 @@ def _configure_logging() -> None:
 async def lifespan(_: FastAPI):
     _configure_logging()
     init_db()
+    stale_count = recover_stale_jobs()
+    if stale_count:
+        logger.warning("Marked %d interrupted render job(s) from prior run as failed.", stale_count)
     cleanup_old_temp_files()
     yield
 
@@ -47,27 +56,29 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-extra_origins = [
-    origin.strip().rstrip("/")
-    for origin in settings.frontend_origin.split(",")
-    if origin.strip()
-]
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=list(
-        dict.fromkeys(
-            [
-                *extra_origins,
-                "https://reelfactory-ai.netlify.app",
-                "http://127.0.0.1:3000",
-                "http://localhost:3000",
-            ]
+
+@app.middleware("http")
+async def enforce_request_size_limit(request: Request, call_next):
+    content_length = request.headers.get("content-length")
+    if content_length and content_length.isdigit():
+        size = int(content_length)
+        path = request.url.path
+        s = get_settings()
+        is_clip_upload = "/clips/upload" in path
+        is_upload = any(seg in path for seg in ("/upload", "/upload-batch", "/logo"))
+        max_bytes = (
+            (s.max_video_upload_mb + 4) * 1024 * 1024
+            if is_clip_upload
+            else (s.max_upload_mb + 2) * 1024 * 1024
+            if is_upload
+            else 2 * 1024 * 1024
         )
-    ),
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+        if size > max_bytes:
+            return JSONResponse(
+                status_code=413,
+                content={"detail": f"Request payload ({size} bytes) exceeds limit ({max_bytes} bytes)."},
+            )
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -77,16 +88,65 @@ async def add_private_network_header(request: Request, call_next):
         response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
 
-# Mount generated assets (scenes, voiceovers, subtitles, thumbnails, rendered MP4s)
-app.mount("/media", StaticFiles(directory=str(settings.storage_dir)), name="media")
 
-app.include_router(system.router, prefix=settings.api_prefix)
-app.include_router(brand.router, prefix=settings.api_prefix)
-app.include_router(topics.router, prefix=settings.api_prefix)
-app.include_router(projects.router, prefix=settings.api_prefix)
-app.include_router(pipeline.router, prefix=settings.api_prefix)
+extra_origins = [
+    origin.strip().rstrip("/")
+    for origin in settings.frontend_origin.split(",")
+    if origin.strip()
+]
+cors_kwargs: dict[str, object] = {
+    "allow_origins": list(
+        dict.fromkeys(
+            [
+                *extra_origins,
+                "https://reelfactory-ai.netlify.app",
+                "http://127.0.0.1:3000",
+                "http://localhost:3000",
+            ]
+        )
+    ),
+    "allow_credentials": True,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+    "expose_headers": ["Content-Disposition"],
+}
+if "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters:
+    cors_kwargs["allow_private_network"] = True
+
+# Registered last so CORSMiddleware is outermost around size checks and error handlers
+app.add_middleware(CORSMiddleware, **cors_kwargs)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "Internal server error. Check backend logs for details."},
+    )
+
+
+auth_deps = [Depends(require_api_auth)]
+app.include_router(auth.router, prefix=settings.api_prefix)
+app.include_router(system.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(brand.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(topics.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(projects.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(pipeline.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(ai.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(clips.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(editor.router, prefix=settings.api_prefix, dependencies=auth_deps)
+
+
+@app.get("/media/{file_path:path}", dependencies=auth_deps)
+def serve_media(file_path: str) -> FileResponse:
+    storage_root = get_settings().storage_dir.resolve()
+    candidate = (storage_root / Path(file_path)).resolve()
+    if not candidate.is_relative_to(storage_root) or not candidate.is_file():
+        raise HTTPException(status_code=404, detail="Media file not found.")
+    return FileResponse(path=str(candidate))
 
 
 @app.get("/health")
 def health() -> dict[str, str]:
-    return {"status": "ok", "app": settings.app_name}
+    return {"status": "ok", "app": get_settings().app_name}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useSearchParams } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   AlertTriangle,
@@ -30,6 +30,7 @@ import {
 } from "@/lib/api";
 
 function StudioWorkspace() {
+  const router = useRouter();
   const searchParams = useSearchParams();
   const initialProjectId = searchParams.get("project");
 
@@ -73,6 +74,9 @@ function StudioWorkspace() {
   const [sfxEnabled, setSfxEnabled] = useState(true);
   const [burnSubtitles, setBurnSubtitles] = useState(true);
   const [includeWatermark, setIncludeWatermark] = useState(false);
+  const [aspectRatio, setAspectRatio] = useState<"9:16" | "16:9" | "1:1">("9:16");
+  const [colorPreset, setColorPreset] = useState<"none" | "cinematic_cool" | "warm_contrast" | "vibrant_pop" | "mono_noir">("none");
+  const [exportPreset, setExportPreset] = useState<"high" | "balanced" | "compact">("high");
 
   const hydrateProject = useCallback((p: Project | null) => {
     setProject(p);
@@ -149,6 +153,7 @@ function StudioWorkspace() {
       const created = await api.createProject({ title: newTopic.trim(), category: newCategory });
       applyUpdatedProject(created, `Project created: "${created.title}"`);
       setNewTopic("");
+      router.replace(`/studio?project=${created.id}`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to create project.");
     } finally {
@@ -341,6 +346,9 @@ function StudioWorkspace() {
         sfx_enabled: sfxEnabled,
         burn_subtitles: burnSubtitles,
         include_watermark: includeWatermark,
+        aspect_ratio: aspectRatio,
+        color_preset: colorPreset,
+        export_preset: exportPreset,
       });
       const refreshed = await api.getProject(project.id);
       applyUpdatedProject(refreshed, `Render started (${job.current_step}).`);
@@ -400,8 +408,14 @@ function StudioWorkspace() {
               value={project?.id || ""}
               onChange={async (e) => {
                 if (!e.target.value) return;
-                const full = await api.getProject(e.target.value);
-                hydrateProject(full);
+                setError(null);
+                try {
+                  const full = await api.getProject(e.target.value);
+                  hydrateProject(full);
+                  router.replace(`/studio?project=${full.id}`);
+                } catch (err) {
+                  setError(err instanceof Error ? err.message : "Failed to load selected project.");
+                }
               }}
               className="w-full rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-sm text-white"
             >
@@ -1012,6 +1026,47 @@ function StudioWorkspace() {
                     />
                     Brand watermark (off by default)
                   </label>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-3">
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">Aspect Ratio</label>
+                  <select
+                    value={aspectRatio}
+                    onChange={(e) => setAspectRatio(e.target.value as "9:16" | "16:9" | "1:1")}
+                    className="w-full rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-xs text-white"
+                  >
+                    <option value="9:16">9:16 Vertical (1080×1920)</option>
+                    <option value="16:9">16:9 Widescreen (1920×1080)</option>
+                    <option value="1:1">1:1 Square (1080×1080)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">Color Correction</label>
+                  <select
+                    value={colorPreset}
+                    onChange={(e) => setColorPreset(e.target.value as typeof colorPreset)}
+                    className="w-full rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-xs text-white"
+                  >
+                    <option value="none">Natural / Original</option>
+                    <option value="cinematic_cool">Cinematic Cool Slate</option>
+                    <option value="warm_contrast">Warm Contrast</option>
+                    <option value="vibrant_pop">Vibrant Pop</option>
+                    <option value="mono_noir">Monochrome Noir</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs text-slate-400">Export Preset</label>
+                  <select
+                    value={exportPreset}
+                    onChange={(e) => setExportPreset(e.target.value as typeof exportPreset)}
+                    className="w-full rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-xs text-white"
+                  >
+                    <option value="high">High Quality (CRF 18)</option>
+                    <option value="balanced">Balanced Fast (CRF 20)</option>
+                    <option value="compact">Compact Web (CRF 24)</option>
+                  </select>
                 </div>
               </div>
 

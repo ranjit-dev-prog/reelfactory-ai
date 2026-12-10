@@ -2,15 +2,19 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Calendar, Lock, Sparkles } from "lucide-react";
+import { AlertTriangle, Calendar, Lock, Sparkles } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { api, Topic } from "@/lib/api";
 
 export default function CalendarPage() {
   const [topics, setTopics] = useState<Topic[]>([]);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api.listTopics().then(setTopics).catch(() => {});
+    api
+      .listTopics()
+      .then(setTopics)
+      .catch((err) => setError(err instanceof Error ? err.message : "Failed to load topic backlog."));
   }, []);
 
   const days = ["Day 1", "Day 2", "Day 3", "Day 4", "Day 5", "Day 6", "Day 7"];
@@ -20,6 +24,12 @@ export default function CalendarPage() {
       title="Content Calendar"
       subtitle="Two-videos-per-day editorial planning board (Curiosity.exe)."
     >
+      {error && (
+        <div className="mb-4 flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
+          <AlertTriangle className="h-4 w-4 shrink-0 text-rose-400" />
+          <span>{error}</span>
+        </div>
+      )}
       <div className="mb-6 flex items-start gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 p-4 text-xs text-amber-200">
         <Lock className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
         <div>

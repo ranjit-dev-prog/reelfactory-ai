@@ -7,7 +7,7 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 
 from app.config import get_settings
@@ -23,6 +23,7 @@ from app.models import (
     SubtitleGenerateRequest,
     VoiceoverRequest,
 )
+from app.security import enforce_ai_rate_limit
 from app.services.ai_provider import AIProviderError
 from app.services.job_manager import enqueue_render_job
 from app.services.music_service import BUILTIN_TRACKS
@@ -51,7 +52,7 @@ def get_audio_options() -> dict[str, object]:
     }
 
 
-@router.post("/projects/{project_id}/scenes/generate", response_model=ProjectOut)
+@router.post("/projects/{project_id}/scenes/generate", response_model=ProjectOut, dependencies=[Depends(enforce_ai_rate_limit)])
 async def create_scene_storyboard(
     project_id: str, req: ScenesGenerateRequest
 ) -> ProjectOut:
@@ -81,8 +82,8 @@ async def create_scene_storyboard(
                 """
                 INSERT INTO scenes (
                     id, project_id, scene_index, narration_segment, visual_description,
-                    image_prompt, camera_movement, visual_style, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    search_keywords, image_prompt, camera_movement, visual_style, created_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     str(uuid.uuid4()),
@@ -90,6 +91,7 @@ async def create_scene_storyboard(
                     sc["scene_index"],
                     sc["narration_segment"],
                     sc["visual_description"],
+                    sc.get("search_keywords", ""),
                     sc["image_prompt"],
                     sc["camera_movement"],
                     sc["visual_style"],
@@ -442,7 +444,7 @@ async def create_subtitles(project_id: str, req: SubtitleGenerateRequest) -> Pro
     return updated
 
 
-@router.post("/projects/{project_id}/render", response_model=JobOut)
+@router.post("/projects/{project_id}/render", response_model=JobOut, dependencies=[Depends(enforce_ai_rate_limit)])
 def start_video_render(project_id: str, req: RenderRequest) -> JobOut:
     try:
         return enqueue_render_job(project_id, req)

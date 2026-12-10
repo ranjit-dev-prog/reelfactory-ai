@@ -3,19 +3,22 @@
 import { useEffect, useState } from "react";
 import { CheckCircle2, Loader2, Save, Upload } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { api, BrandSettings } from "@/lib/api";
+import { api, AudioOptions, BrandSettings } from "@/lib/api";
 
 export default function BrandPage() {
   const [form, setForm] = useState<BrandSettings | null>(null);
+  const [voices, setVoices] = useState<AudioOptions["voices"]>([]);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    api
-      .getBrand()
-      .then(setForm)
-      .catch((e) => setError(e.message));
+    Promise.all([api.getBrand(), api.getAudioOptions()])
+      .then(([brand, opts]) => {
+        setForm(brand);
+        setVoices(opts.voices || []);
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load brand settings."));
   }, []);
 
   async function handleSave(e: React.FormEvent) {
@@ -161,12 +164,29 @@ export default function BrandPage() {
               <label className="mb-1 block text-xs font-medium text-slate-400">
                 Default Voice ID
               </label>
-              <input
-                type="text"
-                value={form.default_voice}
-                onChange={(e) => setForm({ ...form, default_voice: e.target.value })}
-                className="w-full rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-sm text-white"
-              />
+              {voices.length > 0 ? (
+                <select
+                  value={form.default_voice}
+                  onChange={(e) => setForm({ ...form, default_voice: e.target.value })}
+                  className="w-full rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-sm text-white"
+                >
+                  {!voices.some((v) => v.id === form.default_voice) && (
+                    <option value={form.default_voice}>{form.default_voice}</option>
+                  )}
+                  {voices.map((v) => (
+                    <option key={v.id} value={v.id}>
+                      {v.label}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={form.default_voice}
+                  onChange={(e) => setForm({ ...form, default_voice: e.target.value })}
+                  className="w-full rounded-lg border border-slate-700 bg-obsidian px-3 py-2 text-sm text-white"
+                />
+              )}
             </div>
             <div>
               <label className="mb-1 block text-xs font-medium text-slate-400">

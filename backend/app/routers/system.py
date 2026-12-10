@@ -11,11 +11,27 @@ from app.config import (
     resolve_ffmpeg_executable,
     resolve_ffprobe_executable,
 )
-from app.models import FreeTierNotice, SystemStatusResponse
-from app.services.ai_provider import probe_ollama
+from app.database import backup_database
+from app.models import FreeTierNotice, OllamaHealthResponse, SystemStatusResponse
+from app.services.ai_provider import probe_ollama_detailed
 from app.services.project_repo import cleanup_old_temp_files
+from app.services.storage_service import storage_manager
 
 router = APIRouter(prefix="/system", tags=["system"])
+
+
+@router.get("/ollama/health", response_model=OllamaHealthResponse)
+async def get_ollama_health() -> OllamaHealthResponse:
+    info = await probe_ollama_detailed()
+    return OllamaHealthResponse(
+        reachable=bool(info["reachable"]),
+        configured_model=str(info["configured_model"]),
+        model_available=bool(info["model_available"]),
+        installed_models=list(info["installed_models"]),
+        version=info.get("version"),
+        recommended_model="qwen2.5:3b",
+        error=info.get("error"),
+    )
 
 
 @router.get("/status", response_model=SystemStatusResponse)
@@ -23,11 +39,24 @@ async def get_system_status() -> SystemStatusResponse:
     settings = get_settings()
     ffmpeg_exe = resolve_ffmpeg_executable(settings.ffmpeg_path_override)
     ffprobe_exe = resolve_ffprobe_executable(settings.ffprobe_path_override, ffmpeg_exe)
-    ollama_ok, ollama_models = await probe_ollama()
+    ollama_info = await probe_ollama_detailed()
+    ollama_ok = bool(ollama_info["reachable"])
+    ollama_models = list(ollama_info["installed_models"])
+    ollama_model_ready = bool(ollama_info["model_available"])
 
     edge_ok = importlib.util.find_spec("edge_tts") is not None
     sapi_ok = importlib.util.find_spec("pyttsx3") is not None
     whisper_ok = importlib.util.find_spec("faster_whisper") is not None
+
+    ollama_status = (
+        f"Ready ({settings.ollama_model})"
+        if ollama_ok and ollama_model_ready
+        else (
+            f"Connected (Missing model: {settings.ollama_model})"
+            if ollama_ok
+            else "Not Running"
+        )
+    )
 
     notices = [
         FreeTierNotice(
@@ -38,9 +67,9 @@ async def get_system_status() -> SystemStatusResponse:
         ),
         FreeTierNotice(
             service="Local Ollama LLM",
-            status=f"Connected ({len(ollama_models)} model(s))" if ollama_ok else "Not Running",
-            free_tier_limit="100% free & offline; limited by local 8 GB RAM (use 3B quantized models like qwen2.5:3b).",
-            notes="Zero API costs and full privacy when Ollama is running locally.",
+            status=ollama_status,
+            free_tier_limit="100% free & offline; 3B quantized models (qwen2.5:3b, ~2.5 GB RAM) fit cleanly inside 16 GB RAM CPU-only hosts.",
+            notes="Accessible strictly through backend gateway; never expose port 11434 publicly.",
         ),
         FreeTierNotice(
             service="Wikipedia / NASA / Wikimedia Commons APIs",
@@ -70,12 +99,16 @@ async def get_system_status() -> SystemStatusResponse:
 
     return SystemStatusResponse(
         app_name=settings.app_name,
+        auth_required=bool(settings.api_auth_token or settings.require_user_auth),
+        storage_backend=storage_manager.backend_name(),
         ffmpeg_available=ffmpeg_exe is not None,
         ffmpeg_path=ffmpeg_exe,
         ffprobe_available=ffprobe_exe is not None,
         gemini_configured=bool(settings.gemini_api_key),
         gemini_model=settings.gemini_model,
         ollama_reachable=ollama_ok,
+        ollama_configured_model=settings.ollama_model,
+        ollama_model_ready=ollama_model_ready,
         ollama_models=ollama_models,
         hf_configured=bool(settings.hf_api_token),
         edge_tts_installed=edge_ok,
@@ -90,3 +123,9 @@ async def get_system_status() -> SystemStatusResponse:
 def run_temp_cleanup() -> dict[str, int]:
     removed = cleanup_old_temp_files()
     return {"removed_temp_items": removed}
+
+
+@router.post("/backup")
+def run_database_backup() -> dict[str, str]:
+    backup_path = backup_database()
+    return {"status": "ok", "backup_path": backup_path}

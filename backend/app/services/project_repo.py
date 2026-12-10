@@ -66,6 +66,7 @@ def _row_to_project_out(conn, row) -> ProjectOut:
             scene_index=s["scene_index"],
             narration_segment=s["narration_segment"],
             visual_description=s["visual_description"],
+            search_keywords=(s["search_keywords"] if "search_keywords" in s.keys() else "") or "",
             image_prompt=s["image_prompt"],
             camera_movement=s["camera_movement"],
             visual_style=s["visual_style"],

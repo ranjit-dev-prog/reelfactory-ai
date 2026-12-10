@@ -18,6 +18,38 @@ logger = logging.getLogger("reelfactory.jobs")
 _RENDER_EXECUTOR = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ffmpeg-worker")
 
 
+def recover_stale_jobs() -> int:
+    """Mark any interrupted queued/running jobs from an unexpected restart as failed."""
+    now = utc_now_iso()
+    msg = "Render interrupted by server restart — click Re-Assemble to retry."
+    with db_session() as conn:
+        cur = conn.execute(
+            """
+            UPDATE jobs
+            SET status = 'failed', current_step = 'Interrupted', error_message = ?, completed_at = ?
+            WHERE status IN ('queued', 'running')
+            """,
+            (msg, now),
+        )
+        conn.execute(
+            """
+            UPDATE projects
+            SET status = 'failed', error_message = ?, updated_at = ?
+            WHERE status = 'rendering'
+            """,
+            (msg, now),
+        )
+        conn.execute(
+            """
+            UPDATE editor_timelines
+            SET status = 'failed', current_step = 'Interrupted', error_message = ?, updated_at = ?
+            WHERE status IN ('queued', 'rendering')
+            """,
+            (msg, now),
+        )
+        return cur.rowcount or 0
+
+
 def enqueue_render_job(project_id: str, req: RenderRequest) -> JobOut:
     """Queue a vertical MP4 render job while blocking duplicate active jobs for the same project."""
     now = utc_now_iso()
@@ -146,6 +178,9 @@ def _execute_render_job(job_id: str, project_id: str, req: RenderRequest) -> Non
             watermark_text=brand.watermark_text,
             logo_path=logo_path,
             progress_cb=lambda pct, msg: _update_job(job_id, "running", pct, msg),
+            aspect_ratio=req.aspect_ratio,
+            color_preset=req.color_preset,
+            export_preset=req.export_preset,
         )
 
         now = utc_now_iso()

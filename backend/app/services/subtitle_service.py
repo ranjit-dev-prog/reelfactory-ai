@@ -5,10 +5,13 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-from app.config import get_settings
+import numpy as np
+
+from app.config import get_settings, resolve_ffmpeg_executable
 
 logger = logging.getLogger("reelfactory.subtitles")
 
@@ -98,10 +101,41 @@ def _build_proportional_word_timings(text: str, total_duration: float) -> list[d
     return timings
 
 
+def _decode_audio_ffmpeg_float32(audio_path: Path, ffmpeg_path: Optional[str] = None) -> np.ndarray:
+    """Decode audio to 16kHz mono float32 PCM via FFmpeg, bypassing PyAV open() kwarg mismatches."""
+    ffmpeg_exe = resolve_ffmpeg_executable(ffmpeg_path)
+    proc = subprocess.run(
+        [
+            ffmpeg_exe,
+            "-nostdin",
+            "-threads",
+            "0",
+            "-i",
+            str(audio_path),
+            "-f",
+            "f32le",
+            "-ac",
+            "1",
+            "-acodec",
+            "pcm_f32le",
+            "-ar",
+            "16000",
+            "-",
+        ],
+        capture_output=True,
+        check=True,
+    )
+    return np.frombuffer(proc.stdout, dtype=np.float32).copy()
+
+
 def _transcribe_with_faster_whisper(audio_path: Path) -> list[dict[str, Any]]:
     from faster_whisper import WhisperModel
 
     settings = get_settings()
+    audio_samples = _decode_audio_ffmpeg_float32(audio_path, settings.ffmpeg_path_override)
+    if audio_samples.size == 0:
+        return []
+
     cache_key = f"{settings.whisper_model}:{settings.whisper_compute_type}"
     if cache_key not in _WHISPER_MODEL_CACHE:
         logger.info(
@@ -118,7 +152,7 @@ def _transcribe_with_faster_whisper(audio_path: Path) -> list[dict[str, Any]]:
 
     model = _WHISPER_MODEL_CACHE[cache_key]
     segments, _ = model.transcribe(
-        str(audio_path),
+        audio_samples,
         language="en",
         word_timestamps=True,
         vad_filter=True,

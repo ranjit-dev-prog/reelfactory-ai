@@ -20,6 +20,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 from app.config import get_settings, resolve_ffmpeg_executable
 from app.services.music_service import ensure_builtin_music_track, ensure_transition_whoosh_sfx
+from app.services.storage_service import storage_manager
 from app.services.tts_service import get_audio_duration_seconds
 
 logger = logging.getLogger("reelfactory.video")
@@ -28,6 +29,26 @@ WIDTH = 1080
 HEIGHT = 1920
 FPS = 30
 XFADE_SEC = 0.35
+
+ASPECT_DIMENSIONS: dict[str, tuple[int, int]] = {
+    "9:16": (1080, 1920),
+    "16:9": (1920, 1080),
+    "1:1": (1080, 1080),
+}
+
+COLOR_FILTER_MAP: dict[str, str] = {
+    "none": "",
+    "cinematic_cool": "eq=contrast=1.08:saturation=1.12,colorbalance=bs=0.06:rs=-0.04",
+    "warm_contrast": "eq=contrast=1.10:saturation=1.18:brightness=0.02,colorbalance=rs=0.07:bs=-0.05",
+    "vibrant_pop": "eq=contrast=1.12:saturation=1.32:brightness=0.03",
+    "mono_noir": "hue=s=0,eq=contrast=1.22:brightness=-0.02",
+}
+
+EXPORT_PRESET_MAP: dict[str, tuple[str, str]] = {
+    "high": ("18", "medium"),
+    "balanced": ("20", "veryfast"),
+    "compact": ("24", "faster"),
+}
 
 
 def _run_ffmpeg(cmd: list[str], cwd: Path, timeout_sec: int, step_label: str) -> None:
@@ -50,38 +71,38 @@ def _run_ffmpeg(cmd: list[str], cwd: Path, timeout_sec: int, step_label: str) ->
         raise RuntimeError(f"FFmpeg failed at '{step_label}': {tail}")
 
 
-def _zoompan_expr(movement: str, frames: int) -> str:
-    """Build smooth zoompan expression for 1080x1920 @ 30fps over pre-scaled 1620x2880 frame."""
+def _zoompan_expr(movement: str, frames: int, width: int = WIDTH, height: int = HEIGHT) -> str:
+    """Build smooth zoompan expression for target dimensions @ 30fps."""
     f = max(30, frames)
     if movement == "zoom_out":
         return (
             f"zoompan=z='max(1.16-0.16*on/{f},1.0)':"
-            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={f}:s={WIDTH}x{HEIGHT}:fps={FPS}"
+            f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={f}:s={width}x{height}:fps={FPS}"
         )
     if movement == "pan_left":
         return (
             f"zoompan=z='1.12':"
-            f"x='(iw-iw/zoom)*(1-on/{f})':y='ih/2-(ih/zoom/2)':d={f}:s={WIDTH}x{HEIGHT}:fps={FPS}"
+            f"x='(iw-iw/zoom)*(1-on/{f})':y='ih/2-(ih/zoom/2)':d={f}:s={width}x{height}:fps={FPS}"
         )
     if movement == "pan_right":
         return (
             f"zoompan=z='1.12':"
-            f"x='(iw-iw/zoom)*(on/{f})':y='ih/2-(ih/zoom/2)':d={f}:s={WIDTH}x{HEIGHT}:fps={FPS}"
+            f"x='(iw-iw/zoom)*(on/{f})':y='ih/2-(ih/zoom/2)':d={f}:s={width}x{height}:fps={FPS}"
         )
     if movement == "pan_up":
         return (
             f"zoompan=z='1.12':"
-            f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/{f})':d={f}:s={WIDTH}x{HEIGHT}:fps={FPS}"
+            f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(1-on/{f})':d={f}:s={width}x{height}:fps={FPS}"
         )
     if movement == "pan_down":
         return (
             f"zoompan=z='1.12':"
-            f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(on/{f})':d={f}:s={WIDTH}x{HEIGHT}:fps={FPS}"
+            f"x='iw/2-(iw/zoom/2)':y='(ih-ih/zoom)*(on/{f})':d={f}:s={width}x{height}:fps={FPS}"
         )
     # Default zoom_in
     return (
         f"zoompan=z='min(1.0+0.16*on/{f},1.16)':"
-        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={f}:s={WIDTH}x{HEIGHT}:fps={FPS}"
+        f"x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d={f}:s={width}x{height}:fps={FPS}"
     )
 
 
@@ -156,8 +177,15 @@ def assemble_vertical_reel(
     watermark_text: str,
     logo_path: Optional[Path],
     progress_cb: Optional[Callable[[int, str], None]] = None,
+    aspect_ratio: str = "9:16",
+    color_preset: str = "none",
+    export_preset: str = "high",
 ) -> dict[str, Any]:
-    """Assemble final 1080x1920 30fps H.264 MP4 and thumbnail."""
+    """Assemble final H.264 30fps MP4 (9:16, 16:9, or 1:1) and thumbnail."""
+    target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (WIDTH, HEIGHT))
+    super_w, super_h = (int(target_w * 4 / 3), int(target_h * 4 / 3))
+    color_filter = COLOR_FILTER_MAP.get(color_preset, "")
+    export_crf, export_ff_preset = EXPORT_PRESET_MAP.get(export_preset, ("18", "medium"))
     settings = get_settings()
     ffmpeg_exe = resolve_ffmpeg_executable(settings.ffmpeg_path_override)
     if not ffmpeg_exe:
@@ -197,9 +225,17 @@ def assemble_vertical_reel(
             report(pct, f"Animating scene {idx + 1}/{len(scenes)} ({sc.get('camera_movement', 'zoom_in')})")
             clip_path = work_dir / f"scene_{idx:02d}.mp4"
             frames = max(30, int(round(dur * FPS)))
-            zp = _zoompan_expr(str(sc.get("camera_movement") or "zoom_in"), frames)
-            # Scale to 1440x2560 with crisp Lanczos before zoompan (zero upscaling loss for HD inputs)
-            vf = f"scale=1440:2560:flags=lanczos,{zp},format=yuv420p"
+            zp = _zoompan_expr(str(sc.get("camera_movement") or "zoom_in"), frames, target_w, target_h)
+            vf_parts = [
+                f"scale={super_w}:{super_h}:force_original_aspect_ratio=increase:flags=lanczos",
+                f"crop={super_w}:{super_h}",
+                "setsar=1",
+                zp,
+            ]
+            if color_filter:
+                vf_parts.append(color_filter)
+            vf_parts.append("format=yuv420p")
+            vf = ",".join(vf_parts)
             _run_ffmpeg(
                 [
                     ffmpeg_exe,
@@ -383,9 +419,9 @@ def assemble_vertical_reel(
                 "-level",
                 "4.1",
                 "-preset",
-                "medium",
+                export_ff_preset,
                 "-crf",
-                "18",
+                export_crf,
                 "-pix_fmt",
                 "yuv420p",
                 "-r",
@@ -424,7 +460,8 @@ def assemble_vertical_reel(
         )
 
         final_duration = get_audio_duration_seconds(output_mp4)
-        report(100, "Completed vertical 1080x1920 MP4")
+        storage_manager.upload_file(output_mp4, f"outputs/{output_mp4.name}", "video/mp4")
+        report(100, f"Completed {aspect_ratio} ({target_w}x{target_h}) MP4")
         return {
             "video_path": output_mp4,
             "thumbnail_path": thumbnail_png,

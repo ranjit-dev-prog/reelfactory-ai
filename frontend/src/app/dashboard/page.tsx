@@ -17,6 +17,8 @@ import {
 import { AppShell } from "@/components/AppShell";
 import {
   api,
+  EditorTimeline,
+  MediaClip,
   Project,
   SystemStatus,
   TOPIC_CATEGORIES,
@@ -26,6 +28,8 @@ export default function DashboardPage() {
   const router = useRouter();
   const [status, setStatus] = useState<SystemStatus | null>(null);
   const [projects, setProjects] = useState<Project[]>([]);
+  const [clips, setClips] = useState<MediaClip[]>([]);
+  const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -37,9 +41,16 @@ export default function DashboardPage() {
   async function loadData() {
     try {
       setError(null);
-      const [sys, projs] = await Promise.all([api.getSystemStatus(), api.listProjects()]);
+      const [sys, projs, clipList, tlList] = await Promise.all([
+        api.getSystemStatus(),
+        api.listProjects(),
+        api.listClips(),
+        api.listTimelines(),
+      ]);
       setStatus(sys);
       setProjects(projs);
+      setClips(clipList);
+      setTimelines(tlList);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to reach backend API.");
     } finally {
@@ -160,16 +171,20 @@ export default function DashboardPage() {
       {/* Metrics + Engine Status */}
       <section className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-panelBorder bg-panel p-4">
-          <div className="text-xs text-slate-400">Total Projects</div>
+          <div className="text-xs text-slate-400">AI Reels Projects</div>
           <div className="mt-1 text-2xl font-bold text-white">{projects.length}</div>
+          <div className="mt-1 text-[11px] text-emerald-400">{completedCount} completed MP4(s)</div>
         </div>
         <div className="rounded-xl border border-panelBorder bg-panel p-4">
-          <div className="text-xs text-slate-400">Completed Vertical MP4s</div>
-          <div className="mt-1 text-2xl font-bold text-emerald-400">{completedCount}</div>
+          <div className="text-xs text-slate-400">Clip Library &amp; Editor</div>
+          <div className="mt-1 text-2xl font-bold text-sky-400">{clips.length} clips</div>
+          <div className="mt-1 text-[11px] text-slate-400">{timelines.length} timeline edit(s)</div>
         </div>
         <div className="rounded-xl border border-panelBorder bg-panel p-4">
           <div className="text-xs text-slate-400">Active FFmpeg Renders</div>
-          <div className="mt-1 text-2xl font-bold text-sky-400">{activeCount}</div>
+          <div className="mt-1 text-2xl font-bold text-sky-400">
+            {activeCount + timelines.filter((t) => t.status === "rendering" || t.status === "queued").length}
+          </div>
         </div>
         <div className="rounded-xl border border-panelBorder bg-panel p-4">
           <div className="text-xs text-slate-400">Local Engine Readiness</div>

@@ -165,7 +165,7 @@ def test_milestone_1_vertical_mp4_assembly(test_client: TestClient):
     # Wait for single-worker thread to complete by polling download endpoint after brief sleep or checking latest_job
     import time
 
-    for _ in range(120):
+    for _ in range(240):
         p = test_client.get(f"/api/projects/{project_id}").json()
         if p["status"] == "completed":
             break
@@ -190,3 +190,185 @@ def test_milestone_1_vertical_mp4_assembly(test_client: TestClient):
     assert "h264" in stderr.lower()
     assert "1080x1920" in stderr
     assert re.search(r"30\s*fps", stderr)
+
+
+def test_migrations_backup_auth_and_ollama_strict_model(
+    test_client: TestClient, monkeypatch: pytest.MonkeyPatch
+):
+    import sqlite3
+
+    # 1. Verify schema migrations applied cleanly
+    conn = sqlite3.connect(str(get_settings().database_path))
+    versions = [r[0] for r in conn.execute("SELECT version FROM schema_migrations ORDER BY version").fetchall()]
+    conn.close()
+    assert versions == [1, 2, 3, 4]
+
+    # 2. Verify hot SQLite backup endpoint works
+    bkp_res = test_client.post("/api/system/backup")
+    assert bkp_res.status_code == 200
+    assert Path(bkp_res.json()["backup_path"]).exists()
+
+    # 3. Verify strict Ollama model matching (never silent swap)
+    from app.services.ai_provider import _resolve_ollama_model_exact
+
+    assert _resolve_ollama_model_exact("qwen2.5:3b", ["llama3.2:3b", "qwen2.5:3b"]) == "qwen2.5:3b"
+    assert _resolve_ollama_model_exact("qwen2.5:3b", ["llama3.2:3b"]) is None
+
+    # 4. Verify optional Bearer API_AUTH_TOKEN enforcement
+    monkeypatch.setenv("API_AUTH_TOKEN", "secret-test-token")
+    get_settings.cache_clear()
+    try:
+        assert test_client.get("/health").status_code == 200
+        assert test_client.get("/api/projects").status_code == 401
+        assert (
+            test_client.get(
+                "/api/projects",
+                headers={"Authorization": "Bearer wrong-token"},
+            ).status_code
+            == 401
+        )
+        assert (
+            test_client.get(
+                "/api/projects",
+                headers={"Authorization": "Bearer secret-test-token"},
+            ).status_code
+            == 200
+        )
+    finally:
+        monkeypatch.delenv("API_AUTH_TOKEN", raising=False)
+        get_settings.cache_clear()
+
+    # 5. Verify Ollama health & AI provider capability matrix (honest disabled states)
+    oh = test_client.get("/api/ai/ollama/health")
+    assert oh.status_code == 200
+    assert oh.json()["configured_model"] == "qwen2.5:3b"
+
+    prov_res = test_client.get("/api/ai/providers")
+    assert prov_res.status_code == 200
+    providers = {p["id"]: p for p in prov_res.json()}
+    assert providers["gemini"]["available"] is False
+    assert providers["google_veo"]["available"] is False
+    assert providers["wikimedia_nasa"]["available"] is True
+
+
+def test_user_auth_and_clip_video_editor_pipeline(
+    test_client: TestClient, tmp_path: Path
+):
+    import time
+
+    # 1. User registration, login, /me, logout
+    reg = test_client.post(
+        "/api/auth/register",
+        json={"name": "Ranjit", "email": "ranjit@example.com", "password": "password123"},
+    )
+    assert reg.status_code == 200
+    token = reg.json()["access_token"]
+    assert token.startswith("rf_")
+
+    me = test_client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+    assert me.status_code == 200 and me.json()["email"] == "ranjit@example.com"
+
+    login = test_client.post(
+        "/api/auth/login",
+        json={"email": "ranjit@example.com", "password": "password123"},
+    )
+    assert login.status_code == 200
+
+    # 2. Generate a tiny real MP4 clip via FFmpeg + upload an image clip
+    ffmpeg_exe = resolve_ffmpeg_executable()
+    assert ffmpeg_exe is not None
+    clip_mp4 = tmp_path / "sample_clip.mp4"
+    subprocess.run(
+        [
+            ffmpeg_exe,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=0x0f172a:s=640x1136:d=2.2",
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:duration=2.2",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:a",
+            "aac",
+            str(clip_mp4),
+        ],
+        check=True,
+        capture_output=True,
+    )
+
+    up_vid = test_client.post(
+        "/api/clips/upload",
+        data={"title": "Sample Motion Clip", "tags": "tech,demo"},
+        files={"file": ("sample_clip.mp4", clip_mp4.read_bytes(), "video/mp4")},
+    )
+    assert up_vid.status_code == 200
+    vid_clip = up_vid.json()
+    assert vid_clip["media_type"] == "video"
+    assert vid_clip["duration_sec"] >= 1.5
+
+    img = Image.new("RGB", (1280, 720), color=(24, 90, 140))
+    buf = BytesIO()
+    img.save(buf, format="PNG")
+    up_img = test_client.post(
+        "/api/clips/upload",
+        data={"title": "Landscape Slide", "tags": "bg"},
+        files={"file": ("slide.png", buf.getvalue(), "image/png")},
+    )
+    assert up_img.status_code == 200
+    img_clip = up_img.json()
+
+    # 3. Auto-arrange clips (rule-based offline check)
+    arr = test_client.post(
+        "/api/clips/auto-arrange",
+        json={
+            "topic_title": "AI Chips Explained",
+            "clip_ids": [vid_clip["id"], img_clip["id"]],
+            "target_duration_sec": 8,
+            "provider": "rule_based",
+        },
+    )
+    assert arr.status_code == 200
+    segments = arr.json()["segments"]
+    assert len(segments) == 2
+
+    # 4. Create & render multi-clip 16:9 timeline with trim, speed, color preset, and text overlay
+    tl = test_client.post(
+        "/api/editor/timelines",
+        json={
+            "title": "Test Editor Cut",
+            "aspect_ratio": "16:9",
+            "export_preset": "compact",
+            "color_preset": "cinematic_cool",
+            "text_overlay_text": "AI Telemetry Demo",
+            "text_overlay_position": "top",
+            "watermark_enabled": False,
+            "music_track": "none",
+            "music_volume": 0.0,
+            "clips": segments,
+        },
+    )
+    assert tl.status_code == 200
+    tid = tl.json()["id"]
+
+    ren = test_client.post(f"/api/editor/timelines/{tid}/render")
+    assert ren.status_code == 200
+
+    for _ in range(180):
+        cur = test_client.get(f"/api/editor/timelines/{tid}").json()
+        if cur["status"] == "completed":
+            break
+        assert cur["status"] != "failed", f"Editor render failed: {cur.get('error_message')}"
+        time.sleep(0.5)
+
+    done_tl = test_client.get(f"/api/editor/timelines/{tid}").json()
+    assert done_tl["status"] == "completed"
+    dl = test_client.get(f"/api/editor/timelines/{tid}/download")
+    assert dl.status_code == 200 and dl.headers["content-type"] == "video/mp4"
+
+

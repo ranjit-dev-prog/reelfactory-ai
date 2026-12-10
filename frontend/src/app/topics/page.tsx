@@ -99,13 +99,23 @@ export default function TopicsPage() {
   }
 
   async function handleApprove(topicId: string) {
-    const updated = await api.approveTopic(topicId);
-    setTopics((prev) => prev.map((t) => (t.id === topicId ? updated : t)));
+    setError(null);
+    try {
+      const updated = await api.approveTopic(topicId);
+      setTopics((prev) => prev.map((t) => (t.id === topicId ? updated : t)));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to approve topic.");
+    }
   }
 
   async function handleDelete(topicId: string) {
-    await api.deleteTopic(topicId);
-    setTopics((prev) => prev.filter((t) => t.id !== topicId));
+    setError(null);
+    try {
+      await api.deleteTopic(topicId);
+      setTopics((prev) => prev.filter((t) => t.id !== topicId));
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete topic.");
+    }
   }
 
   return (

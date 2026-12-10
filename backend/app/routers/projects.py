@@ -7,7 +7,7 @@ import re
 import shutil
 import uuid
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 
 from app.config import get_settings
 from app.database import db_session, safe_json_loads, utc_now_iso
@@ -18,6 +18,7 @@ from app.models import (
     ScriptStructure,
     ScriptUpdateRequest,
 )
+from app.security import enforce_ai_rate_limit
 from app.services.ai_provider import AIProviderError
 from app.services.project_repo import get_brand_settings, get_project_out, list_projects_out
 from app.services.script_service import (
@@ -100,7 +101,7 @@ def delete_project(project_id: str) -> dict[str, bool]:
     return {"deleted": True}
 
 
-@router.post("/{project_id}/script/generate", response_model=ProjectOut)
+@router.post("/{project_id}/script/generate", response_model=ProjectOut, dependencies=[Depends(enforce_ai_rate_limit)])
 async def generate_project_script(
     project_id: str, req: ScriptGenerateRequest
 ) -> ProjectOut:

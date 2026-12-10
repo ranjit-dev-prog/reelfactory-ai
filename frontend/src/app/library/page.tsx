@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { AlertTriangle, Clapperboard, Download, Film, RefreshCw, Trash2 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
-import { api, mediaUrl, Project } from "@/lib/api";
+import { api, EditorTimeline, mediaUrl, Project } from "@/lib/api";
 
 export default function LibraryPage() {
   const [projects, setProjects] = useState<Project[]>([]);
+  const [timelines, setTimelines] = useState<EditorTimeline[]>([]);
   const [activePreview, setActivePreview] = useState<Project | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -16,8 +17,9 @@ export default function LibraryPage() {
     setLoading(true);
     setError(null);
     try {
-      const list = await api.listProjects();
+      const [list, tlList] = await Promise.all([api.listProjects(), api.listTimelines()]);
       setProjects(list);
+      setTimelines(tlList);
       const firstCompleted = list.find((p) => p.video_url) || list[0] || null;
       setActivePreview(firstCompleted);
     } catch (err) {
@@ -32,9 +34,14 @@ export default function LibraryPage() {
   }, []);
 
   async function handleDelete(id: string) {
-    await api.deleteProject(id);
-    setProjects((prev) => prev.filter((p) => p.id !== id));
-    if (activePreview?.id === id) setActivePreview(null);
+    setError(null);
+    try {
+      await api.deleteProject(id);
+      setProjects((prev) => prev.filter((p) => p.id !== id));
+      if (activePreview?.id === id) setActivePreview(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to delete project.");
+    }
   }
 
   return (
@@ -195,6 +202,45 @@ export default function LibraryPage() {
             ) : null}
           </div>
         </div>
+      )}
+
+      {timelines.length > 0 && (
+        <section className="mt-8 rounded-xl border border-panelBorder bg-panel p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <h2 className="text-sm font-semibold text-white">
+              Video Editor Export History ({timelines.length})
+            </h2>
+            <Link href="/editor" className="text-xs text-sky-400 hover:underline">
+              Open Video Editor
+            </Link>
+          </div>
+          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {timelines.map((t) => (
+              <div key={t.id} className="rounded-lg border border-slate-800 bg-obsidian p-4 flex flex-col justify-between gap-3">
+                <div>
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="rounded bg-slate-800 px-2 py-0.5 text-sky-300">{t.aspect_ratio}</span>
+                    <span className="text-slate-400">{t.status}</span>
+                  </div>
+                  <h3 className="mt-2 text-sm font-semibold text-white">{t.title}</h3>
+                  <div className="mt-1 text-[11px] text-slate-400">
+                    {t.clips.length} clip(s) • {t.export_preset} preset
+                    {t.output_duration_sec ? ` • ${t.output_duration_sec.toFixed(1)}s` : ""}
+                  </div>
+                </div>
+                {t.output_url && (
+                  <a
+                    href={api.timelineDownloadUrl(t.id)}
+                    className="inline-flex items-center justify-center gap-1.5 rounded bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Download Edited MP4
+                  </a>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
       )}
     </AppShell>
   );
