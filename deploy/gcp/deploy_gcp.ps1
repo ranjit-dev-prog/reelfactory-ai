@@ -50,8 +50,9 @@ $TasksQueue = "reelfactory-renders"
 $VpcConnector = "reelfactory-vpc-conn"
 $OllamaVm = "reelfactory-ollama-vm"
 
+$RunCostNote = if ($ZeroCost) { "`$0/mo within Always Free (50 compute-hrs, 2M req/mo)" } else { "~`$0-`$15/mo" }
 Write-Host "==> Planned GCP Resources & Estimated Monthly Cost (Project: $ProjectId, Region: $Region)"
-Write-Host "  - Cloud Run ($ServiceName, $CloudRunMem / $CloudRunCpu vCPU, min-instances=0 scale-to-zero): `$(if ($ZeroCost) { "`$0/mo within Always Free (50 compute-hrs & 2M req/mo)" } else { "~`$0-`$15/mo" })"
+Write-Host "  - Cloud Run ($ServiceName, $CloudRunMem / $CloudRunCpu vCPU, min-instances=0 scale-to-zero): $RunCostNote"
 Write-Host "  - Private GCS Bucket (gs://$GcsBucket, 5 GB Always Free in $Region) + Cloud Tasks (1M ops/mo free) + Secret Manager (<=5 secrets free): `$0/mo within free tier"
 if (-not $SkipCloudSql) {
     Write-Host "  - Cloud SQL Postgres 16 ($SqlInstance, db-f1-micro, always-on): ~`$9-`$12/mo"
