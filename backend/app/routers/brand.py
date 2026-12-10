@@ -12,6 +12,7 @@ from app.config import get_settings
 from app.database import db_session, utc_now_iso
 from app.models import BrandSettingsModel
 from app.services.project_repo import get_brand_settings
+from app.services.storage_service import storage_manager
 
 router = APIRouter(prefix="/brand", tags=["brand"])
 
@@ -78,6 +79,8 @@ async def upload_brand_logo(file: UploadFile = File(...)) -> BrandSettingsModel:
             logo_rgba.save(logo_dest, format="PNG")
     except Exception as exc:
         raise HTTPException(status_code=400, detail=f"Invalid image file: {exc}") from exc
+
+    storage_manager.upload_local_path(logo_dest, "image/png")
 
     with db_session() as conn:
         conn.execute(

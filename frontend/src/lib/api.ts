@@ -24,6 +24,14 @@ export function getApiBase(): string {
   return DEFAULT_API_BASE;
 }
 
+export function isRemoteOriginWithLocalhostApi(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = window.location.hostname.toLowerCase();
+  const isLocalPage = host === "localhost" || host === "127.0.0.1" || host === "::1" || host === "[::1]";
+  if (isLocalPage) return false;
+  return /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(getApiBase());
+}
+
 export function setApiBase(url: string): void {
   if (typeof window === "undefined") return;
   const cleaned = url.trim().replace(/\/+$/, "");
@@ -79,6 +87,10 @@ export interface SystemStatus {
   app_name: string;
   auth_required?: boolean;
   storage_backend?: string;
+  database_backend?: string;
+  database_healthy?: boolean;
+  queue_backend?: string;
+  deployment_mode?: string;
   ffmpeg_available: boolean;
   ffmpeg_path?: string | null;
   ffprobe_available: boolean;
@@ -335,13 +347,18 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       cache: "no-store",
     });
   } catch (err) {
+    if (isRemoteOriginWithLocalhostApi()) {
+      throw new Error(
+        `Cloud backend URL is not configured for remote/mobile browsers (currently pointing to ${base}). Set NEXT_PUBLIC_API_BASE_URL to your Cloud Run HTTPS URL on Netlify, or enter it in Account & API Config (/settings).`
+      );
+    }
     if (
       typeof window !== "undefined" &&
       window.location.protocol === "https:" &&
       base.startsWith("http://")
     ) {
       throw new Error(
-        `Cannot connect from HTTPS site to insecure backend (${base}). Open http://localhost:3000 for local use, or set an HTTPS backend URL in Settings.`
+        `Cannot connect from HTTPS site to insecure backend (${base}). Open http://localhost:3000 for local use, or set an HTTPS Cloud Run backend URL in Settings.`
       );
     }
     throw new Error(

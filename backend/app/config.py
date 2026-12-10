@@ -28,6 +28,9 @@ class Settings(BaseModel):
 
     app_name: str = "ReelFactory AI"
     api_prefix: str = "/api"
+    environment: str = Field(
+        default_factory=lambda: os.getenv("ENVIRONMENT", "development").strip().lower()
+    )
     backend_host: str = Field(default_factory=lambda: os.getenv("BACKEND_HOST", "127.0.0.1"))
     backend_port: int = Field(default_factory=lambda: int(os.getenv("BACKEND_PORT", "8000")))
     frontend_origin: str = Field(
@@ -42,6 +45,32 @@ class Settings(BaseModel):
         default_factory=lambda: _env_path(
             "DATABASE_PATH", BASE_DIR / "storage" / "reelfactory.db"
         )
+    )
+    database_url: str = Field(
+        default_factory=lambda: os.getenv("DATABASE_URL", "").strip()
+    )
+
+    # Optional Cloud Storage & Async Worker Queues (GCP Cloud Run / Cloud Tasks / GCS)
+    gcs_bucket: str = Field(
+        default_factory=lambda: os.getenv("GCS_BUCKET", "").strip()
+    )
+    queue_mode: str = Field(
+        default_factory=lambda: os.getenv("QUEUE_MODE", "local").strip().lower()
+    )
+    gcp_project_id: str = Field(
+        default_factory=lambda: os.getenv("GCP_PROJECT_ID", "").strip()
+    )
+    gcp_region: str = Field(
+        default_factory=lambda: os.getenv("GCP_REGION", "us-central1").strip()
+    )
+    cloud_tasks_queue: str = Field(
+        default_factory=lambda: os.getenv("CLOUD_TASKS_QUEUE", "reelfactory-renders").strip()
+    )
+    cloud_run_service_url: str = Field(
+        default_factory=lambda: os.getenv("CLOUD_RUN_SERVICE_URL", "").strip()
+    )
+    internal_task_secret: str = Field(
+        default_factory=lambda: os.getenv("INTERNAL_TASK_SECRET", "").strip()
     )
 
     # Optional AI / Media APIs (all optional, never mandatory)
@@ -154,6 +183,10 @@ class Settings(BaseModel):
     replicate_api_token: str = Field(
         default_factory=lambda: os.getenv("REPLICATE_API_TOKEN", "").strip()
     )
+
+    @property
+    def is_production(self) -> bool:
+        return self.environment in ("production", "prod", "staging")
 
     @property
     def uploads_dir(self) -> Path:

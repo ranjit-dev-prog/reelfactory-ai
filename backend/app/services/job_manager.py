@@ -10,6 +10,8 @@ from pathlib import Path
 from app.database import db_session, utc_now_iso
 from app.models import JobOut, RenderRequest
 from app.services.project_repo import get_brand_settings
+from app.services.storage_service import storage_manager
+from app.services.task_queue import dispatch_internal_task, is_cloud_tasks_enabled
 from app.services.video_engine import assemble_vertical_reel
 
 logger = logging.getLogger("reelfactory.jobs")
@@ -86,12 +88,16 @@ def enqueue_render_job(project_id: str, req: RenderRequest) -> JobOut:
         ).fetchall()
         if not scene_rows:
             raise ValueError("Generate or add scenes before rendering the video.")
-        missing_imgs = [str(s["scene_index"] + 1) for s in scene_rows if not s["image_path"] or not Path(s["image_path"]).exists()]
+        missing_imgs = [
+            str(s["scene_index"] + 1)
+            for s in scene_rows
+            if not s["image_path"] or not storage_manager.ensure_local_file(s["image_path"])
+        ]
         if missing_imgs:
             raise ValueError(
                 f"Scene(s) {', '.join(missing_imgs)} are missing images. Generate or import all images first."
             )
-        if not proj["voiceover_path"] or not Path(proj["voiceover_path"]).exists():
+        if not proj["voiceover_path"] or not storage_manager.ensure_local_file(proj["voiceover_path"]):
             raise ValueError("Generate a voiceover before rendering the video.")
 
         job_id = str(uuid.uuid4())
@@ -112,7 +118,14 @@ def enqueue_render_job(project_id: str, req: RenderRequest) -> JobOut:
             (job_id, project_id, now),
         )
 
-    _RENDER_EXECUTOR.submit(_execute_render_job, job_id, project_id, req)
+    if not (
+        is_cloud_tasks_enabled()
+        and dispatch_internal_task(
+            "/internal/tasks/render-project",
+            {"job_id": job_id, "project_id": project_id, "request": req.model_dump()},
+        )
+    ):
+        _RENDER_EXECUTOR.submit(_execute_render_job, job_id, project_id, req)
     return JobOut(
         id=job_id,
         project_id=project_id,

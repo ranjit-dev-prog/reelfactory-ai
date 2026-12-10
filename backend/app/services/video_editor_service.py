@@ -28,6 +28,7 @@ from app.services.job_manager import _RENDER_EXECUTOR
 from app.services.music_service import ensure_builtin_music_track
 from app.services.project_repo import _storage_url
 from app.services.storage_service import storage_manager
+from app.services.task_queue import dispatch_internal_task, is_cloud_tasks_enabled
 from app.services.tts_service import get_audio_duration_seconds
 from app.services.video_engine import (
     ASPECT_DIMENSIONS,
@@ -353,7 +354,14 @@ def enqueue_timeline_render(timeline_id: str) -> EditorTimelineOut:
         )
         updated = conn.execute("SELECT * FROM editor_timelines WHERE id = ?", (timeline_id,)).fetchone()
 
-    _RENDER_EXECUTOR.submit(_execute_timeline_render, timeline_id)
+    if not (
+        is_cloud_tasks_enabled()
+        and dispatch_internal_task(
+            "/internal/tasks/render-timeline",
+            {"timeline_id": timeline_id},
+        )
+    ):
+        _RENDER_EXECUTOR.submit(_execute_timeline_render, timeline_id)
     return row_to_timeline_out(updated)
 
 
@@ -395,7 +403,8 @@ def _execute_timeline_render(timeline_id: str) -> None:
 
         for idx, seg in enumerate(tl.clips):
             clip = clip_map.get(seg.clip_id)
-            if not clip or not Path(clip["file_path"]).exists():
+            clip_file = storage_manager.ensure_local_file(clip["file_path"]) if clip else None
+            if not clip or not clip_file or not clip_file.exists():
                 raise RuntimeError(f"Clip {seg.clip_id} file is missing from storage.")
 
             pct = 12 + int((idx / max(1, len(tl.clips))) * 48)
@@ -429,7 +438,7 @@ def _execute_timeline_render(timeline_id: str) -> None:
                         "-loop",
                         "1",
                         "-i",
-                        str(Path(clip["file_path"]).resolve()),
+                        str(clip_file.resolve()),
                         "-f",
                         "lavfi",
                         "-i",
@@ -477,7 +486,7 @@ def _execute_timeline_render(timeline_id: str) -> None:
                     "-t",
                     f"{src_len:.2f}",
                     "-i",
-                    str(Path(clip["file_path"]).resolve()),
+                    str(clip_file.resolve()),
                 ]
                 if clip["has_audio"]:
                     cmd.extend(
@@ -673,6 +682,7 @@ def _execute_timeline_render(timeline_id: str) -> None:
         extract_media_thumbnail(output_mp4, "video", thumb_png, total_dur)
         final_dur = get_audio_duration_seconds(output_mp4)
         remote_url = storage_manager.upload_file(output_mp4, f"editor/{output_mp4.name}", "video/mp4")
+        storage_manager.upload_local_path(thumb_png, "image/png")
 
         with db_session() as conn:
             conn.execute(

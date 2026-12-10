@@ -17,6 +17,7 @@ from app.models import (
     EditorTimelineUpdateRequest,
 )
 from app.security import enforce_ai_rate_limit
+from app.services.storage_service import storage_manager
 from app.services.video_editor_service import enqueue_timeline_render, row_to_timeline_out
 
 router = APIRouter(prefix="/editor/timelines", tags=["editor"])
@@ -149,8 +150,8 @@ def download_timeline_export(timeline_id: str) -> FileResponse:
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Editor timeline not found.")
-    out_path = row["output_path"]
-    if not out_path or not Path(out_path).exists():
+    out_path = storage_manager.ensure_local_file(row["output_path"])
+    if not out_path or not out_path.exists():
         raise HTTPException(status_code=404, detail="Edited video has not been rendered yet.")
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", row["title"]).strip("_") or "edited_video"
     ratio = str(row["aspect_ratio"]).replace(":", "x")

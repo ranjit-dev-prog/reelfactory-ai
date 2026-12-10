@@ -28,6 +28,7 @@ from app.services.ai_provider import AIProviderError
 from app.services.job_manager import enqueue_render_job
 from app.services.music_service import BUILTIN_TRACKS
 from app.services.project_repo import get_brand_settings, get_project_out
+from app.services.storage_service import storage_manager
 from app.services.subtitle_service import generate_subtitles
 from app.services.tts_service import CURATED_VOICES, generate_voiceover
 from app.services.visual_service import (
@@ -174,6 +175,7 @@ async def generate_scene_visuals(
                 source_mode=req.source,
                 used_urls=used_urls,
             )
+            storage_manager.upload_local_path(dest_path, "image/png")
             with db_session() as conn:
                 conn.execute(
                     """
@@ -190,7 +192,10 @@ async def generate_scene_visuals(
         all_scenes = conn.execute(
             "SELECT image_path FROM scenes WHERE project_id = ?", (project_id,)
         ).fetchall()
-        all_ready = all(s["image_path"] and Path(s["image_path"]).exists() for s in all_scenes)
+        all_ready = all(
+            bool(s["image_path"] and storage_manager.ensure_local_file(s["image_path"]))
+            for s in all_scenes
+        )
         if all_ready:
             conn.execute(
                 "UPDATE projects SET status = CASE WHEN status IN ('draft', 'script_ready', 'script_approved') THEN 'visuals_ready' ELSE status END, updated_at = ? WHERE id = ?",
@@ -230,6 +235,7 @@ async def upload_single_scene_image(
         normalize_image_bytes_to_vertical(raw, dest)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    storage_manager.upload_local_path(dest, "image/png")
 
     with db_session() as conn:
         conn.execute(
@@ -239,7 +245,10 @@ async def upload_single_scene_image(
         all_scenes = conn.execute(
             "SELECT image_path FROM scenes WHERE project_id = ?", (project_id,)
         ).fetchall()
-        if all(s["image_path"] and Path(s["image_path"]).exists() for s in all_scenes):
+        if all(
+            bool(s["image_path"] and storage_manager.ensure_local_file(s["image_path"]))
+            for s in all_scenes
+        ):
             conn.execute(
                 "UPDATE projects SET status = CASE WHEN status IN ('draft', 'script_ready', 'script_approved') THEN 'visuals_ready' ELSE status END, updated_at = ? WHERE id = ?",
                 (utc_now_iso(), project_id),
@@ -283,6 +292,7 @@ async def upload_batch_scene_images(
             normalize_image_bytes_to_vertical(raw, dest)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        storage_manager.upload_local_path(dest, "image/png")
         with db_session() as conn:
             conn.execute(
                 "UPDATE scenes SET image_path = ?, image_source = 'upload', attribution = ? WHERE id = ?",
@@ -293,7 +303,10 @@ async def upload_batch_scene_images(
         all_scenes = conn.execute(
             "SELECT image_path FROM scenes WHERE project_id = ?", (project_id,)
         ).fetchall()
-        if all(s["image_path"] and Path(s["image_path"]).exists() for s in all_scenes):
+        if all(
+            bool(s["image_path"] and storage_manager.ensure_local_file(s["image_path"]))
+            for s in all_scenes
+        ):
             conn.execute(
                 "UPDATE projects SET status = CASE WHEN status IN ('draft', 'script_ready', 'script_approved') THEN 'visuals_ready' ELSE status END, updated_at = ? WHERE id = ?",
                 (utc_now_iso(), project_id),
@@ -321,6 +334,8 @@ async def create_voiceover(project_id: str, req: VoiceoverRequest) -> ProjectOut
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Voiceover generation failed: {exc}") from exc
+
+    storage_manager.upload_local_path(vo_res["audio_path"], "audio/mpeg")
 
     with db_session() as conn:
         conn.execute(
@@ -383,6 +398,9 @@ async def upload_custom_music(file: UploadFile = File(...)) -> dict[str, str]:
         dest.unlink(missing_ok=True)
         if proc.returncode != 0:
             raise HTTPException(status_code=400, detail="Failed to decode uploaded audio file.")
+        storage_manager.upload_local_path(mp3_dest, "audio/mpeg")
+    else:
+        storage_manager.upload_local_path(dest, "audio/mpeg")
 
     return {"id": track_id, "label": f"Uploaded: {safe_stem}"}
 
@@ -398,7 +416,8 @@ async def create_subtitles(project_id: str, req: SubtitleGenerateRequest) -> Pro
         word_timings = safe_json_loads(row["voiceover_word_timings_json"], [])
         script_dict = safe_json_loads(row["script_json"], {})
 
-    if not vo_path_str or not Path(vo_path_str).exists():
+    hydrated_vo = storage_manager.ensure_local_file(vo_path_str)
+    if not hydrated_vo or not hydrated_vo.exists():
         raise HTTPException(status_code=400, detail="Generate a voiceover before generating subtitles.")
 
     narration_text = (
@@ -409,7 +428,7 @@ async def create_subtitles(project_id: str, req: SubtitleGenerateRequest) -> Pro
     try:
         sub_res = await generate_subtitles(
             project_id=project_id,
-            audio_path=Path(vo_path_str),
+            audio_path=hydrated_vo,
             narration_text=narration_text,
             audio_duration_sec=vo_dur,
             stored_word_timings=word_timings if isinstance(word_timings, list) else [],
@@ -421,6 +440,9 @@ async def create_subtitles(project_id: str, req: SubtitleGenerateRequest) -> Pro
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Subtitle generation failed: {exc}") from exc
+
+    storage_manager.upload_local_path(sub_res["srt_path"], "text/plain; charset=utf-8")
+    storage_manager.upload_local_path(sub_res["ass_path"], "text/plain; charset=utf-8")
 
     with db_session() as conn:
         conn.execute(
@@ -470,8 +492,8 @@ def download_rendered_video(project_id: str) -> FileResponse:
         ).fetchone()
     if not row:
         raise HTTPException(status_code=404, detail="Project not found.")
-    video_path = row["video_path"]
-    if not video_path or not Path(video_path).exists():
+    video_path = storage_manager.ensure_local_file(row["video_path"])
+    if not video_path or not video_path.exists():
         raise HTTPException(status_code=404, detail="Rendered MP4 does not exist yet.")
 
     safe_name = re.sub(r"[^A-Za-z0-9_-]+", "_", row["title"]).strip("_") or "reel"

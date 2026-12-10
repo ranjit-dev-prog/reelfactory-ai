@@ -37,6 +37,10 @@ class SystemStatusResponse(BaseModel):
     app_name: str
     auth_required: bool = False
     storage_backend: str = "local_persistent"
+    database_backend: str = "sqlite_wal"
+    database_healthy: bool = True
+    queue_backend: str = "local_threadpool"
+    deployment_mode: str = "development"
     ffmpeg_available: bool
     ffmpeg_path: Optional[str] = None
     ffprobe_available: bool

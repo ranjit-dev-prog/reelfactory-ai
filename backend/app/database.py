@@ -1,21 +1,179 @@
-"""SQLite database initialization and connection helpers."""
+"""Dual SQLite / Cloud SQL PostgreSQL database initialization and connection helpers."""
 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
-from typing import Iterator
+from typing import Any, Iterator, Sequence
 
 from app.config import get_settings
+
+_PG_POOL_LOCK = threading.Lock()
+_PG_POOL: Any = None
+_PG_POOL_URL: str = ""
+_PRAGMA_TABLE_INFO_RE = re.compile(r"^\s*PRAGMA\s+table_info\(([^)]+)\)\s*;?\s*$", re.IGNORECASE)
 
 
 def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def get_connection() -> sqlite3.Connection:
+def is_postgres_enabled() -> bool:
+    url = get_settings().database_url.strip().lower()
+    return url.startswith("postgres://") or url.startswith("postgresql://")
+
+
+def db_backend_name() -> str:
+    return "cloud_sql_postgresql" if is_postgres_enabled() else "sqlite_wal"
+
+
+def _translate_qmark_sql(sql: str, has_params: bool) -> str:
+    """Convert SQLite `?` parameter placeholders to psycopg `%s` outside quotes."""
+    out: list[str] = []
+    in_single_quote = False
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch == "'":
+            out.append(ch)
+            if in_single_quote and i + 1 < n and sql[i + 1] == "'":
+                out.append("'")
+                i += 2
+                continue
+            in_single_quote = not in_single_quote
+        elif not in_single_quote and ch == "?":
+            out.append("%s")
+        elif has_params and ch == "%":
+            out.append("%%")
+        else:
+            out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def _split_sql_statements(script: str) -> list[str]:
+    """Split semicolon-delimited DDL/DML scripts while ignoring semicolons inside quotes."""
+    stmts: list[str] = []
+    buf: list[str] = []
+    in_single_quote = False
+    i = 0
+    n = len(script)
+    while i < n:
+        ch = script[i]
+        if ch == "'":
+            buf.append(ch)
+            if in_single_quote and i + 1 < n and script[i + 1] == "'":
+                buf.append("'")
+                i += 2
+                continue
+            in_single_quote = not in_single_quote
+        elif ch == ";" and not in_single_quote:
+            stmt = "".join(buf).strip()
+            if stmt:
+                stmts.append(stmt)
+            buf.clear()
+        else:
+            buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        stmts.append(tail)
+    return stmts
+
+
+class _NoopCursor:
+    rowcount = 0
+
+    def fetchone(self) -> None:
+        return None
+
+    def fetchall(self) -> list[dict[str, Any]]:
+        return []
+
+
+class _CompatPgConnection:
+    """Wraps a pooled psycopg3 connection with sqlite3-compatible `.execute()` & `.executescript()`."""
+
+    def __init__(self, pool: Any, conn: Any) -> None:
+        self._pool = pool
+        self._conn = conn
+        self._closed = False
+
+    def execute(self, sql: str, params: Sequence[Any] | None = None) -> Any:
+        stripped = sql.strip()
+        upper = stripped.upper()
+        if upper.startswith("PRAGMA "):
+            match = _PRAGMA_TABLE_INFO_RE.match(stripped)
+            if match:
+                table_name = match.group(1).strip().strip("'\"`")
+                return self._conn.execute(
+                    "SELECT column_name AS name FROM information_schema.columns "
+                    "WHERE table_schema = 'public' AND table_name = %s",
+                    (table_name,),
+                )
+            return _NoopCursor()
+
+        param_tuple = tuple(params) if params is not None else ()
+        translated = _translate_qmark_sql(sql, has_params=bool(param_tuple))
+        if param_tuple:
+            return self._conn.execute(translated, param_tuple)
+        return self._conn.execute(translated)
+
+    def executescript(self, script: str) -> None:
+        for stmt in _split_sql_statements(script):
+            self.execute(stmt)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        if not self._closed:
+            self._closed = True
+            self._pool.putconn(self._conn)
+
+
+def _get_pg_pool() -> Any:
+    global _PG_POOL, _PG_POOL_URL
+    settings = get_settings()
+    url = settings.database_url.strip()
+    with _PG_POOL_LOCK:
+        if _PG_POOL is None or _PG_POOL_URL != url:
+            if _PG_POOL is not None:
+                try:
+                    _PG_POOL.close()
+                except Exception:
+                    pass
+            try:
+                from psycopg.rows import dict_row
+                from psycopg_pool import ConnectionPool
+            except ImportError as exc:
+                raise RuntimeError(
+                    "PostgreSQL DATABASE_URL is configured, but psycopg[binary,pool] is not installed."
+                ) from exc
+            _PG_POOL = ConnectionPool(
+                conninfo=url,
+                min_size=1,
+                max_size=10,
+                kwargs={"row_factory": dict_row},
+            )
+            _PG_POOL_URL = url
+        return _PG_POOL
+
+
+def get_connection() -> Any:
+    if is_postgres_enabled():
+        pool = _get_pg_pool()
+        conn = pool.getconn()
+        return _CompatPgConnection(pool, conn)
+
     settings = get_settings()
     settings.database_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(settings.database_path), check_same_thread=False, timeout=30.0)
@@ -26,7 +184,7 @@ def get_connection() -> sqlite3.Connection:
 
 
 @contextmanager
-def db_session() -> Iterator[sqlite3.Connection]:
+def db_session() -> Iterator[Any]:
     conn = get_connection()
     try:
         yield conn
@@ -38,12 +196,46 @@ def db_session() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+def check_db_health() -> bool:
+    """Verify active database connectivity with a lightweight query."""
+    try:
+        with db_session() as conn:
+            row = conn.execute("SELECT 1 AS ok").fetchone()
+            return bool(row)
+    except Exception:
+        return False
+
+
 def backup_database() -> str:
-    """Create a safe online SQLite backup copy in storage/backups and prune old backups."""
+    """Create a safe backup copy (SQLite online backup or PostgreSQL JSON snapshot) in storage/backups."""
     settings = get_settings()
     backups_dir = settings.storage_dir / "backups"
     backups_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    if is_postgres_enabled():
+        dest = backups_dir / f"reelfactory_pg_{stamp}.json"
+        tables = (
+            "brand_settings",
+            "topics",
+            "projects",
+            "scenes",
+            "jobs",
+            "users",
+            "media_clips",
+            "editor_timelines",
+        )
+        snapshot: dict[str, list[dict[str, Any]]] = {}
+        with db_session() as conn:
+            for table in tables:
+                rows = conn.execute(f"SELECT * FROM {table}").fetchall()
+                snapshot[table] = [dict(r) for r in rows]
+        dest.write_text(json.dumps(snapshot, indent=2, default=str), encoding="utf-8")
+        existing_pg = sorted(backups_dir.glob("reelfactory_pg_*.json"))
+        for old in existing_pg[:-5]:
+            old.unlink(missing_ok=True)
+        return str(dest)
+
     dest = backups_dir / f"reelfactory_{stamp}.db"
     src = sqlite3.connect(str(settings.database_path), timeout=30.0)
     dst = sqlite3.connect(str(dest), timeout=30.0)
@@ -59,7 +251,7 @@ def backup_database() -> str:
     return str(dest)
 
 
-def _apply_migrations(conn: sqlite3.Connection) -> None:
+def _apply_migrations(conn: Any) -> None:
     """Run idempotent schema migrations without altering or deleting existing rows."""
     conn.execute(
         """
@@ -78,7 +270,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
 
     if 1 not in applied:
         conn.execute(
-            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
             (1, "initial_core_tables", now),
         )
 
@@ -92,7 +284,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
                 "ALTER TABLE scenes ADD COLUMN search_keywords TEXT NOT NULL DEFAULT '';"
             )
         conn.execute(
-            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
             (2, "add_scenes_search_keywords", now),
         )
 
@@ -104,7 +296,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
             """
         )
         conn.execute(
-            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
             (3, "add_topic_and_project_status_indexes", now),
         )
 
@@ -177,7 +369,7 @@ def _apply_migrations(conn: sqlite3.Connection) -> None:
             """
         )
         conn.execute(
-            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)",
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
             (4, "add_users_sessions_clips_editor_timelines", now),
         )
 
@@ -300,6 +492,7 @@ def init_db() -> None:
                     default_voice, default_voice_rate, default_music_track,
                     outro_text, cta_text, updated_at
                 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT (id) DO NOTHING
                 """,
                 (
                     1,

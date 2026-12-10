@@ -12,11 +12,13 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 
 from app.config import get_settings
-from app.database import init_db
-from app.routers import ai, auth, brand, clips, editor, pipeline, projects, system, topics
+from app.database import check_db_health, db_backend_name, init_db
+from app.routers import ai, auth, brand, clips, editor, internal, pipeline, projects, system, topics
 from app.security import require_api_auth
 from app.services.job_manager import recover_stale_jobs
 from app.services.project_repo import cleanup_old_temp_files
+from app.services.storage_service import storage_manager
+from app.services.task_queue import is_cloud_tasks_enabled, queue_backend_name
 
 logger = logging.getLogger("reelfactory.api")
 
@@ -39,9 +41,10 @@ def _configure_logging() -> None:
 async def lifespan(_: FastAPI):
     _configure_logging()
     init_db()
-    stale_count = recover_stale_jobs()
-    if stale_count:
-        logger.warning("Marked %d interrupted render job(s) from prior run as failed.", stale_count)
+    if not is_cloud_tasks_enabled():
+        stale_count = recover_stale_jobs()
+        if stale_count:
+            logger.warning("Marked %d interrupted render job(s) from prior run as failed.", stale_count)
     cleanup_old_temp_files()
     yield
 
@@ -136,17 +139,33 @@ app.include_router(pipeline.router, prefix=settings.api_prefix, dependencies=aut
 app.include_router(ai.router, prefix=settings.api_prefix, dependencies=auth_deps)
 app.include_router(clips.router, prefix=settings.api_prefix, dependencies=auth_deps)
 app.include_router(editor.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(internal.router)
 
 
 @app.get("/media/{file_path:path}", dependencies=auth_deps)
 def serve_media(file_path: str) -> FileResponse:
+    from app.services.storage_service import storage_manager
+
     storage_root = get_settings().storage_dir.resolve()
-    candidate = (storage_root / Path(file_path)).resolve()
-    if not candidate.is_relative_to(storage_root) or not candidate.is_file():
+    candidate = storage_manager.ensure_local_file(file_path)
+    if not candidate or not candidate.is_relative_to(storage_root) or not candidate.is_file():
         raise HTTPException(status_code=404, detail="Media file not found.")
     return FileResponse(path=str(candidate))
 
 
 @app.get("/health")
-def health() -> dict[str, str]:
-    return {"status": "ok", "app": get_settings().app_name}
+def health():
+    s = get_settings()
+    db_ok = check_db_health()
+    payload = {
+        "status": "ok" if db_ok else "degraded",
+        "app": s.app_name,
+        "environment": s.environment,
+        "database_backend": db_backend_name(),
+        "database_healthy": db_ok,
+        "storage_backend": storage_manager.backend_name(),
+        "queue_backend": queue_backend_name(),
+    }
+    if not db_ok:
+        return JSONResponse(status_code=503, content=payload)
+    return payload

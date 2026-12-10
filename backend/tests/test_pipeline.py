@@ -372,3 +372,103 @@ def test_user_auth_and_clip_video_editor_pipeline(
     assert dl.status_code == 200 and dl.headers["content-type"] == "video/mp4"
 
 
+def test_cloud_sql_sql_translation_gcs_hydration_and_internal_task_security(
+    test_client: TestClient, monkeypatch
+):
+    from app.database import (
+        _split_sql_statements,
+        _translate_qmark_sql,
+        check_db_health,
+        db_backend_name,
+    )
+    from app.services.storage_service import storage_manager
+    from app.services.task_queue import is_cloud_tasks_enabled, queue_backend_name
+
+    # 1. Database SQL dialect translation & health reporting
+    assert (
+        _translate_qmark_sql("SELECT * FROM topics WHERE title = ? AND note = 'why?'", has_params=True)
+        == "SELECT * FROM topics WHERE title = %s AND note = 'why?'"
+    )
+    assert (
+        _translate_qmark_sql("SELECT * FROM topics WHERE title LIKE ?", has_params=True)
+        == "SELECT * FROM topics WHERE title LIKE %s"
+    )
+    stmts = _split_sql_statements("CREATE TABLE a (x TEXT DEFAULT 'a;b'); SELECT 1;")
+    assert stmts == ["CREATE TABLE a (x TEXT DEFAULT 'a;b')", "SELECT 1"]
+    assert db_backend_name() == "sqlite_wal"
+    assert check_db_health() is True
+
+    # 2. Cross-OS object key parsing & lazy remote hydration on /media/*
+    assert (
+        storage_manager.object_key_for_path(r"C:\Users\demo\storage\outputs\clip_1.mp4")
+        == "outputs/clip_1.mp4"
+    )
+    assert (
+        storage_manager.object_key_for_path("/app/storage/scenes/p1/scene_2.png")
+        == "scenes/p1/scene_2.png"
+    )
+
+    monkeypatch.setattr(storage_manager, "is_remote_configured", lambda: True)
+    monkeypatch.setattr(
+        storage_manager,
+        "download_file",
+        lambda key, dest: (dest.parent.mkdir(parents=True, exist_ok=True), dest.write_bytes(b"remote-png-bytes"))[-1] > 0
+        if key == "uploads/hydrated_logo.png"
+        else False,
+    )
+    media_res = test_client.get("/media/uploads/hydrated_logo.png")
+    assert media_res.status_code == 200
+    assert media_res.content == b"remote-png-bytes"
+
+    # 3. /health and /api/system/status cloud observability fields
+    health_res = test_client.get("/health")
+    assert health_res.status_code == 200
+    h_json = health_res.json()
+    assert h_json["database_backend"] == "sqlite_wal"
+    assert h_json["database_healthy"] is True
+    assert h_json["queue_backend"] == "local_threadpool"
+
+    # 4. Cloud Tasks internal worker security enforcement & secret validation
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.setenv("QUEUE_MODE", "cloud_tasks")
+    monkeypatch.setenv("GCP_PROJECT_ID", "demo-proj")
+    monkeypatch.setenv("CLOUD_RUN_SERVICE_URL", "https://api.example.run.app")
+    get_settings.cache_clear()
+    try:
+        assert is_cloud_tasks_enabled() is True
+        assert queue_backend_name() == "cloud_tasks"
+        assert (
+            test_client.post(
+                "/internal/tasks/render-timeline",
+                json={"timeline_id": "missing"},
+            ).status_code
+            == 401
+        )
+        monkeypatch.setenv("INTERNAL_TASK_SECRET", "super-secret-task-key")
+        get_settings.cache_clear()
+        assert (
+            test_client.post(
+                "/internal/tasks/render-timeline",
+                headers={"X-Internal-Task-Secret": "wrong"},
+                json={"timeline_id": "missing"},
+            ).status_code
+            == 401
+        )
+        called: list[str] = []
+        import app.routers.internal as internal_router
+
+        monkeypatch.setattr(internal_router, "_execute_timeline_render", lambda tid: called.append(tid))
+        ok_res = test_client.post(
+            "/internal/tasks/render-timeline",
+            headers={"X-Internal-Task-Secret": "super-secret-task-key"},
+            json={"timeline_id": "tl-123"},
+        )
+        assert ok_res.status_code == 200
+        assert called == ["tl-123"]
+    finally:
+        for k in ("ENVIRONMENT", "QUEUE_MODE", "GCP_PROJECT_ID", "CLOUD_RUN_SERVICE_URL", "INTERNAL_TASK_SECRET"):
+            monkeypatch.delenv(k, raising=False)
+        get_settings.cache_clear()
+
+
+

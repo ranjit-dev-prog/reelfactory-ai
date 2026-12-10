@@ -23,9 +23,10 @@ Optimized for **8 GB RAM laptops with no GPU**.
 
 ## Architecture & Technology Stack
 
-- **Frontend (`frontend/`):** Next.js 15 (App Router), TypeScript, Tailwind CSS, Lucide Icons
-- **Backend (`backend/`):** Python 3.12, FastAPI, Uvicorn, SQLite (`WAL` mode)
-- **Video Engine:** FFmpeg (`imageio-ffmpeg` bundled fallback or system `ffmpeg`), sequential per-scene rendering to keep peak RAM low
+- **Frontend (`frontend/`):** Next.js 15 (App Router), TypeScript, Tailwind CSS, Lucide Icons (Netlify CDN)
+- **Backend (`backend/`):** Python 3.12, FastAPI, Uvicorn, dual **SQLite (`WAL`)** & **Cloud SQL PostgreSQL** (`psycopg[binary,pool]`)
+- **Storage & Async Workers:** Local persistent storage + **Google Cloud Storage (`GCS_BUCKET`)** & **S3/R2** hydration, plus **Google Cloud Tasks (`QUEUE_MODE=cloud_tasks`)** for stateless Cloud Run FFmpeg renders
+- **Video Engine:** FFmpeg (`imageio-ffmpeg` bundled fallback or system `ffmpeg`), supporting both **AI Reels Generator (`9:16`)** and **Clip Video Editor (`9:16`, `16:9`, `1:1`)**
 - **Voiceover:** `edge-tts` (free Microsoft Edge neural voices + WordBoundary timestamps) with offline `pyttsx3` Windows SAPI5 fallback
 - **Subtitles:** `faster-whisper` (`tiny.en`, CPU `int8` ~150–300 MB RAM) with WordBoundary & script alignment fallback; exports `.srt` and `.ass`
 - **Image Processing:** Pillow (`1080×1920` smart vertical fitting, EXIF correction, local studio card renderer)
@@ -79,10 +80,27 @@ ollama pull qwen2.5:3b
 ```
 Ollama stays bound to `127.0.0.1:11434` locally (never exposed publicly) and is accessed through `/api/ai/generate`.
 
-### 5. Docker Compose Production Stack
+### 5. Docker Compose Stack (Local / VPS)
 ```powershell
 copy .env.example .env
 # Edit .env to set API_AUTH_TOKEN and optional GEMINI_API_KEY
 docker compose up -d --build
 ```
 Nginx exposes the unified app on port `80` (`APP_PORT`), routing `/api/*` and `/media/*` to FastAPI and `/` to Next.js while keeping SQLite and Ollama strictly internal on `reelfactory-net`.
+
+### 6. Google Cloud Production Migration & Deployment (Mobile / Laptop-Off Ready)
+To run backend, PostgreSQL, media storage, and Ollama remotely in GCP (connecting Netlify HTTPS frontend to Cloud Run HTTPS):
+```powershell
+# 1. Install & authenticate Google Cloud SDK (https://cloud.google.com/sdk/docs/install)
+gcloud auth login
+gcloud auth application-default login
+
+# 2. Deploy Cloud SQL PostgreSQL 16 + GCS Bucket + Secret Manager + Cloud Tasks + Private Ollama GCE VM + Cloud Run
+.\deploy\gcp\deploy_gcp.ps1 -ProjectId "<YOUR_GCP_PROJECT_ID>" -Region "us-central1"
+
+# 3. Migrate existing local SQLite rows & media files into Cloud SQL + GCS non-destructively
+cd backend
+.\.venv\Scripts\python.exe scripts\migrate_sqlite_to_postgres.py --database-url "<POSTGRES_URL>" --upload-gcs
+
+# 4. Point Netlify NEXT_PUBLIC_API_BASE_URL to your Cloud Run HTTPS URL and trigger production deploy
+```

@@ -95,6 +95,7 @@ async def upload_media_clip(
         storage_key,
         content_type="video/mp4" if media_type == "video" else "image/png",
     )
+    storage_manager.upload_local_path(thumb_png, "image/png")
 
     now = utc_now_iso()
     with db_session() as conn:

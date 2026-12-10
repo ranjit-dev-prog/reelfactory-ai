@@ -194,11 +194,18 @@ def assemble_vertical_reel(
     if not scenes or len(scenes) < 1:
         raise ValueError("At least one scene is required to assemble video.")
     for idx, sc in enumerate(scenes):
-        img = sc.get("image_path")
-        if not img or not Path(img).exists():
+        hydrated_img = storage_manager.ensure_local_file(sc.get("image_path"))
+        if not hydrated_img or not hydrated_img.exists():
             raise ValueError(f"Scene {idx + 1} is missing an image file.")
-    if not voiceover_path.exists():
+        sc["image_path"] = str(hydrated_img)
+    hydrated_vo = storage_manager.ensure_local_file(voiceover_path)
+    if not hydrated_vo or not hydrated_vo.exists():
         raise ValueError("Voiceover MP3 file is missing.")
+    voiceover_path = hydrated_vo
+    if ass_subtitle_path:
+        ass_subtitle_path = storage_manager.ensure_local_file(ass_subtitle_path) or ass_subtitle_path
+    if logo_path:
+        logo_path = storage_manager.ensure_local_file(logo_path) or logo_path
 
     def report(pct: int, step: str) -> None:
         if progress_cb:
@@ -461,6 +468,7 @@ def assemble_vertical_reel(
 
         final_duration = get_audio_duration_seconds(output_mp4)
         storage_manager.upload_file(output_mp4, f"outputs/{output_mp4.name}", "video/mp4")
+        storage_manager.upload_local_path(thumbnail_png, "image/png")
         report(100, f"Completed {aspect_ratio} ({target_w}x{target_h}) MP4")
         return {
             "video_path": output_mp4,

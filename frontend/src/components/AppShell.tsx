@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  AlertTriangle,
   Calendar,
   Clapperboard,
   Compass,
@@ -19,7 +20,8 @@ import {
   Sparkles,
   X,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { isRemoteOriginWithLocalhostApi } from "@/lib/api";
 
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -48,6 +50,11 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [showRemoteLocalWarning, setShowRemoteLocalWarning] = useState(false);
+
+  useEffect(() => {
+    setShowRemoteLocalWarning(isRemoteOriginWithLocalhostApi());
+  }, [pathname]);
 
   const sidebarContent = (
     <div className="flex h-full flex-col justify-between bg-panel border-r border-panelBorder p-4">
@@ -77,7 +84,7 @@ export function AppShell({
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
-                className={`flex items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   active
                     ? "bg-sky-500/15 text-sky-300 border border-sky-500/30"
                     : "text-slate-300 hover:bg-slate-800/60 hover:text-white border border-transparent"
@@ -117,7 +124,7 @@ export function AppShell({
   );
 
   return (
-    <div className="flex min-h-screen bg-obsidian text-slate-100">
+    <div className="flex min-h-screen overflow-x-hidden bg-obsidian text-slate-100">
       {/* Desktop Sidebar */}
       <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
 
@@ -139,7 +146,7 @@ export function AppShell({
             <button
               type="button"
               onClick={() => setMobileOpen(!mobileOpen)}
-              className="rounded-lg border border-slate-800 bg-panel p-2 text-slate-300 lg:hidden"
+              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-slate-800 bg-panel p-2 text-slate-300 lg:hidden"
               aria-label="Toggle navigation"
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -156,7 +163,39 @@ export function AppShell({
           {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
         </header>
 
-        <main className="flex-1 px-4 py-6 md:px-8">{children}</main>
+        <main className="flex-1 px-4 py-6 md:px-8">
+          {showRemoteLocalWarning && pathname !== "/settings" && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-100">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <div>
+                  <div className="font-semibold text-amber-200">
+                    Cloud Backend URL Required for Mobile / Remote Access
+                  </div>
+                  <p className="mt-0.5 text-amber-100/80">
+                    This hosted frontend is still pointing at <code>127.0.0.1:8000</code>, which phones cannot reach. Deploy the Cloud Run backend and set your HTTPS API URL.
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                <Link
+                  href="/settings"
+                  className="inline-flex min-h-[44px] items-center rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300"
+                >
+                  Configure Cloud API URL
+                </Link>
+                <button
+                  type="button"
+                  onClick={() => setShowRemoteLocalWarning(false)}
+                  className="min-h-[44px] rounded-lg border border-amber-500/30 px-2.5 py-2 text-xs text-amber-200 hover:bg-amber-500/15"
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
     </div>
   );

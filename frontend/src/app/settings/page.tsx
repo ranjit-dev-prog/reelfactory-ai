@@ -187,7 +187,7 @@ export default function SettingsPage() {
           </div>
           <button
             type="submit"
-            className="sm:col-span-2 rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+            className="sm:col-span-2 min-h-[44px] rounded-lg bg-sky-500 px-4 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
           >
             Save &amp; Test
           </button>
@@ -201,11 +201,23 @@ export default function SettingsPage() {
             <UserCheck className="h-4 w-4 text-sky-400" />
             Creator Account &amp; Session Authentication
           </h2>
-          {status?.storage_backend && (
-            <span className="rounded bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
-              Storage: {status.storage_backend}
-            </span>
-          )}
+          <div className="flex flex-wrap gap-1.5">
+            {status?.database_backend && (
+              <span className="rounded bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
+                DB: {status.database_backend}
+              </span>
+            )}
+            {status?.storage_backend && (
+              <span className="rounded bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
+                Storage: {status.storage_backend}
+              </span>
+            )}
+            {status?.queue_backend && (
+              <span className="rounded bg-slate-800 px-2.5 py-0.5 text-[11px] text-slate-300">
+                Queue: {status.queue_backend}
+              </span>
+            )}
+          </div>
         </div>
         {authUser ? (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-xs text-emerald-200">
@@ -322,6 +334,16 @@ export default function SettingsPage() {
 
             <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 text-xs">
               {[
+                {
+                  name: "Database Engine",
+                  ok: status.database_healthy !== false,
+                  detail: `${status.database_backend || "sqlite_wal"} • ${status.database_healthy === false ? "Degraded" : "Healthy"}`,
+                },
+                {
+                  name: "Media Storage & Queue",
+                  ok: true,
+                  detail: `${status.storage_backend || "local_persistent"} • ${status.queue_backend || "local_threadpool"}`,
+                },
                 {
                   name: "FFmpeg Video Engine",
                   ok: status.ffmpeg_available,

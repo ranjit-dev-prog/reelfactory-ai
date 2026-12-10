@@ -9,6 +9,7 @@ from typing import Optional
 
 from app.config import get_settings
 from app.database import db_session, safe_json_loads
+from app.services.storage_service import storage_manager
 from app.models import (
     BrandSettingsModel,
     JobOut,
@@ -21,12 +22,10 @@ from app.models import (
 def _storage_url(file_path: Optional[str]) -> Optional[str]:
     if not file_path:
         return None
-    settings = get_settings()
-    try:
-        rel = Path(file_path).resolve().relative_to(settings.storage_dir.resolve())
-        return f"/media/{rel.as_posix()}"
-    except Exception:
-        return None
+    key = storage_manager.object_key_for_path(file_path)
+    if key:
+        return f"/media/{key}"
+    return None
 
 
 def get_brand_settings() -> BrandSettingsModel:

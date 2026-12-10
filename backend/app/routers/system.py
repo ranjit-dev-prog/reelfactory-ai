@@ -11,11 +11,12 @@ from app.config import (
     resolve_ffmpeg_executable,
     resolve_ffprobe_executable,
 )
-from app.database import backup_database
+from app.database import backup_database, check_db_health, db_backend_name
 from app.models import FreeTierNotice, OllamaHealthResponse, SystemStatusResponse
 from app.services.ai_provider import probe_ollama_detailed
 from app.services.project_repo import cleanup_old_temp_files
 from app.services.storage_service import storage_manager
+from app.services.task_queue import queue_backend_name
 
 router = APIRouter(prefix="/system", tags=["system"])
 
@@ -101,6 +102,10 @@ async def get_system_status() -> SystemStatusResponse:
         app_name=settings.app_name,
         auth_required=bool(settings.api_auth_token or settings.require_user_auth),
         storage_backend=storage_manager.backend_name(),
+        database_backend=db_backend_name(),
+        database_healthy=check_db_health(),
+        queue_backend=queue_backend_name(),
+        deployment_mode=settings.environment,
         ffmpeg_available=ffmpeg_exe is not None,
         ffmpeg_path=ffmpeg_exe,
         ffprobe_available=ffprobe_exe is not None,
@@ -128,4 +133,5 @@ def run_temp_cleanup() -> dict[str, int]:
 @router.post("/backup")
 def run_database_backup() -> dict[str, str]:
     backup_path = backup_database()
+    storage_manager.upload_local_path(backup_path)
     return {"status": "ok", "backup_path": backup_path}

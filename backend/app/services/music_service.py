@@ -10,6 +10,7 @@ from typing import Any
 import numpy as np
 
 from app.config import get_settings, resolve_ffmpeg_executable
+from app.services.storage_service import storage_manager
 
 BUILTIN_TRACKS: list[dict[str, Any]] = [
     {
@@ -70,6 +71,7 @@ def ensure_builtin_music_track(track_id: str, duration_sec: float = 55.0) -> Pat
         return None
     settings = get_settings()
     custom_candidate = settings.music_dir / f"{track_id}.mp3"
+    storage_manager.ensure_local_file(custom_candidate)
     if custom_candidate.exists() and custom_candidate.stat().st_size > 2000:
         return custom_candidate
 
