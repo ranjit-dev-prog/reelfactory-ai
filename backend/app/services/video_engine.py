@@ -52,10 +52,15 @@ EXPORT_PRESET_MAP: dict[str, tuple[str, str]] = {
 
 
 def _run_ffmpeg(cmd: list[str], cwd: Path, timeout_sec: int, step_label: str) -> None:
-    logger.info("FFmpeg [%s]: %s", step_label, " ".join(cmd))
+    exec_cmd = list(cmd)
+    ffmpeg_threads = get_settings().ffmpeg_threads
+    if ffmpeg_threads > 0 and "-threads" not in exec_cmd and "-c:v" in exec_cmd:
+        idx = exec_cmd.index("-c:v")
+        exec_cmd[idx:idx] = ["-threads", str(ffmpeg_threads)]
+    logger.info("FFmpeg [%s]: %s", step_label, " ".join(exec_cmd))
     try:
         proc = subprocess.run(
-            cmd,
+            exec_cmd,
             cwd=str(cwd),
             capture_output=True,
             text=True,

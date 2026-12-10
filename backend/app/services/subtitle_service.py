@@ -281,14 +281,18 @@ async def generate_subtitles(
     used_engine = ""
 
     if engine in ("auto", "faster_whisper"):
-        try:
-            word_timings = await asyncio.to_thread(_transcribe_with_faster_whisper, audio_path)
-            if word_timings:
-                used_engine = f"faster_whisper:{settings.whisper_model}"
-        except Exception as exc:
-            logger.warning("faster-whisper failed (%s), falling back to word timings.", exc)
+        if not settings.enable_local_whisper:
             if engine == "faster_whisper":
-                raise RuntimeError(f"Whisper transcription failed: {exc}") from exc
+                raise RuntimeError("Local Whisper transcription is disabled in low-memory mode (ENABLE_LOCAL_WHISPER=false).")
+        else:
+            try:
+                word_timings = await asyncio.to_thread(_transcribe_with_faster_whisper, audio_path)
+                if word_timings:
+                    used_engine = f"faster_whisper:{settings.whisper_model}"
+            except Exception as exc:
+                logger.warning("faster-whisper failed (%s), falling back to word timings.", exc)
+                if engine == "faster_whisper":
+                    raise RuntimeError(f"Whisper transcription failed: {exc}") from exc
 
     if not word_timings and stored_word_timings:
         word_timings = stored_word_timings

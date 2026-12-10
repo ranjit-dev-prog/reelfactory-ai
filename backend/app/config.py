@@ -110,6 +110,12 @@ class Settings(BaseModel):
     whisper_compute_type: str = Field(
         default_factory=lambda: os.getenv("WHISPER_COMPUTE_TYPE", "int8").strip()
     )
+    enable_local_whisper: bool = Field(
+        default_factory=lambda: os.getenv("ENABLE_LOCAL_WHISPER", "true").strip().lower() in ("1", "true", "yes")
+    )
+    ffmpeg_threads: int = Field(
+        default_factory=lambda: int(os.getenv("FFMPEG_THREADS", "0"))
+    )
     ffmpeg_timeout_seconds: int = Field(
         default_factory=lambda: int(os.getenv("FFMPEG_TIMEOUT_SECONDS", "300"))
     )
