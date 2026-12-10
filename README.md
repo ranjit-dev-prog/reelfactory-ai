@@ -91,18 +91,19 @@ Nginx exposes the unified app on port `80` (`APP_PORT`), routing `/api/*` and `/
 ### 6. Google Cloud Production Migration & Deployment (Mobile / Laptop-Off Ready)
 To run backend, PostgreSQL, media storage, and Ollama remotely in GCP (connecting Netlify HTTPS frontend to Cloud Run HTTPS):
 ```powershell
-# 1. Install & authenticate Google Cloud SDK (https://cloud.google.com/sdk/docs/install)
-gcloud auth login
+# 1. Install & initialize Google Cloud SDK (https://cloud.google.com/sdk/docs/install)
+gcloud init
 gcloud auth application-default login
 
-# 2. Deploy Cloud SQL PostgreSQL 16 + GCS Bucket + Secret Manager + Cloud Tasks + Private Ollama GCE VM + Cloud Run
+# 2. Deploy Cloud Run + Cloud SQL Postgres 16 + Private GCS Bucket + Cloud Tasks + Secret Manager (Ollama VM opt-in via -WithOllamaVm)
 .\deploy\gcp\deploy_gcp.ps1 -ProjectId "<YOUR_GCP_PROJECT_ID>" -Region "us-central1"
 
 # 3. Migrate existing local SQLite rows & media files into Cloud SQL + GCS non-destructively
 cd backend
 .\.venv\Scripts\python.exe scripts\migrate_sqlite_to_postgres.py --database-url "<POSTGRES_URL>" --upload-gcs
 
-# 4. Point Netlify NEXT_PUBLIC_API_BASE_URL to your Cloud Run HTTPS URL and trigger production deploy
+# 4. Point Netlify NEXT_PUBLIC_API_BASE_URL to your Cloud Run HTTPS URL and trigger production rebuild
+.\deploy\configure_netlify.ps1 -ApiBaseUrl "https://<YOUR_CLOUD_RUN_URL>"
 ```
 CI/CD is defined in [cloudbuild.yaml](cloudbuild.yaml) (`pytest` -> Docker build -> Artifact Registry push -> Cloud Run revision).
 
@@ -112,6 +113,6 @@ CI/CD is defined in [cloudbuild.yaml](cloudbuild.yaml) (`pytest` -> Docker build
 - **Database Safety:** Cloud SQL PostgreSQL runs automated daily backups + Point-in-Time Recovery (PITR); `migrate_sqlite_to_postgres.py` uses non-destructive `ON CONFLICT` inserts.
 - **Estimated GCP Monthly Cost (`us-central1`, light creator/SMB usage):**
   - Cloud Run (`reelfactory-api`, scale-to-zero `min-instances=0`, `4Gi / 2 vCPU`): ~\$0–\$15/mo within free tier / pay-per-request
-  - Cloud SQL Postgres 16 (`db-f1-micro` shared core, 10 GB SSD): ~\$9–\$12/mo
-  - GCS Bucket + Cloud Tasks + Secret Manager + Artifact Registry: ~\$0–\$3/mo
-  - Private Ollama GCE VM (`e2-standard-4`, 4 vCPU / 16 GB RAM CPU, optional if only using Gemini): ~\$97/mo if running 24/7 (stop/start when idle or omit with `-SkipOllamaVm` to reduce monthly cost to ~\$12–\$25/mo)
+  - Cloud SQL Postgres 16 (`db-f1-micro` shared core, 10 GB SSD, always-on): ~\$9–\$12/mo (or \$0/mo via `-SkipCloudSql -DatabaseUrl "<NEON_OR_SUPABASE_URL>"`)
+  - Private GCS Bucket + Cloud Tasks + Secret Manager + Artifact Registry: ~\$0–\$3/mo
+  - Private Ollama GCE VM (`e2-standard-4`, 4 vCPU / 16 GB RAM CPU, **opt-in via `-WithOllamaVm`**): ~\$97/mo if running 24/7 (disabled by default to keep baseline cost ~\$12–\$25/mo)

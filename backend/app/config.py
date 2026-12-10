@@ -157,6 +157,9 @@ class Settings(BaseModel):
     admin_emails: str = Field(
         default_factory=lambda: os.getenv("ADMIN_EMAILS", "").strip()
     )
+    log_level: str = Field(
+        default_factory=lambda: os.getenv("LOG_LEVEL", "INFO").strip().upper()
+    )
 
     # Optional Cloud Object Storage (Cloudflare R2 / AWS S3 compatible)
     s3_endpoint_url: str = Field(

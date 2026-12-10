@@ -210,7 +210,7 @@ class StorageManager:
                 blob.upload_from_filename(str(local_path), content_type=content_type, timeout=120)
                 if s.s3_public_base_url:
                     return f"{s.s3_public_base_url.rstrip('/')}/{clean_key}"
-                return f"https://storage.googleapis.com/{s.gcs_bucket.strip()}/{clean_key}"
+                return f"gs://{s.gcs_bucket.strip()}/{clean_key}"
             except Exception as exc:
                 logger.warning("GCS upload error for %s: %s", clean_key, exc)
                 return None

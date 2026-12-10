@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import json
 import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -23,18 +24,33 @@ from app.services.task_queue import is_cloud_tasks_enabled, queue_backend_name
 logger = logging.getLogger("reelfactory.api")
 
 
+class _CloudJsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload: dict[str, object] = {
+            "severity": record.levelname,
+            "logger": record.name,
+            "message": record.getMessage(),
+        }
+        if record.exc_info:
+            payload["exception"] = self.formatException(record.exc_info)
+        return json.dumps(payload, ensure_ascii=False)
+
+
 def _configure_logging() -> None:
     settings = get_settings()
     settings.ensure_directories()
-    log_file = settings.logs_dir / "reelfactory.log"
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
-        handlers=[
-            logging.StreamHandler(),
-            logging.FileHandler(log_file, encoding="utf-8"),
-        ],
-    )
+    level = getattr(logging, settings.log_level, logging.INFO)
+    stream_handler = logging.StreamHandler()
+    if settings.is_production:
+        stream_handler.setFormatter(_CloudJsonFormatter())
+        handlers: list[logging.Handler] = [stream_handler]
+    else:
+        log_file = settings.logs_dir / "reelfactory.log"
+        stream_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        file_handler = logging.FileHandler(log_file, encoding="utf-8")
+        file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
+        handlers = [stream_handler, file_handler]
+    logging.basicConfig(level=level, handlers=handlers, force=True)
 
 
 @asynccontextmanager
@@ -100,20 +116,24 @@ extra_origins = [
     for origin in settings.frontend_origin.split(",")
     if origin.strip()
 ]
+dev_origins = (
+    ["http://127.0.0.1:3000", "http://localhost:3000"]
+    if not settings.is_production
+    else []
+)
 cors_kwargs: dict[str, object] = {
     "allow_origins": list(
         dict.fromkeys(
             [
                 *extra_origins,
                 "https://reelfactory-ai.netlify.app",
-                "http://127.0.0.1:3000",
-                "http://localhost:3000",
+                *dev_origins,
             ]
         )
     ),
     "allow_credentials": True,
-    "allow_methods": ["*"],
-    "allow_headers": ["*"],
+    "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    "allow_headers": ["Authorization", "Content-Type", "X-API-Key", "X-Internal-Task-Secret"],
     "expose_headers": ["Content-Disposition"],
 }
 if "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters:
