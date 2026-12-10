@@ -162,7 +162,7 @@ def _get_pg_pool() -> Any:
                 conninfo=url,
                 min_size=1,
                 max_size=10,
-                kwargs={"row_factory": dict_row},
+                kwargs={"row_factory": dict_row, "prepare_threshold": None},
             )
             _PG_POOL_URL = url
         return _PG_POOL
