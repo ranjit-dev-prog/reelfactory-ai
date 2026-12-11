@@ -1,17 +1,23 @@
 "use client";
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clapperboard,
   Download,
+  FileText,
+  Film,
+  LayoutDashboard,
   Loader2,
   Moon,
   Plus,
   RefreshCw,
   Send,
+  Settings,
   Sparkles,
   Sun,
   Volume2,
@@ -36,6 +42,12 @@ const VOICE_OPTIONS = [
   { id: "en-GB-RyanNeural", label: "Ryan (Edge-TTS UK)" },
   { id: "en-IN-NeerjaNeural", label: "Neerja (Edge-TTS IN)" },
   { id: "en-AU-WilliamNeural", label: "William (Edge-TTS AU)" },
+];
+const SPEED_OPTIONS = [
+  { value: "-10%", label: "0.9x" },
+  { value: "+0%", label: "1.0x" },
+  { value: "+10%", label: "1.1x" },
+  { value: "+20%", label: "1.2x" },
 ];
 
 const STARTER_PROMPTS: { title: string; tone: ToneOption; duration: DurationOption }[] = [
@@ -70,6 +82,7 @@ export default function ReelFactoryChatbotPage() {
   const [tone, setTone] = useState<ToneOption>("Engaging");
   const [duration, setDuration] = useState<DurationOption>(30);
   const [voiceName, setVoiceName] = useState<string>(VOICE_OPTIONS[0].id);
+  const [voiceRate, setVoiceRate] = useState<string>("+0%");
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
@@ -214,6 +227,40 @@ export default function ReelFactoryChatbotPage() {
     [startPollingJob]
   );
 
+  const retryFailedTurn = useCallback(
+    async (turn: ChatTurn) => {
+      if (!turn.jobId) {
+        await launchGeneration(turn.params, turn.id);
+        return;
+      }
+      setTurns((prev) =>
+        prev.map((t) =>
+          t.id === turn.id
+            ? {
+                ...t,
+                error: null,
+                job: t.job
+                  ? {
+                      ...t.job,
+                      status: "queued",
+                      current_step: "Retrying failed stage (preserving completed work)...",
+                    }
+                  : undefined,
+              }
+            : t
+        )
+      );
+      try {
+        const retried = await api.retryPipelineJob(turn.jobId);
+        startPollingJob(turn.id, retried.job_id);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Failed to retry pipeline stage.";
+        setTurns((prev) => prev.map((t) => (t.id === turn.id ? { ...t, error: msg } : t)));
+      }
+    },
+    [launchGeneration, startPollingJob]
+  );
+
   const handleSubmit = (e?: React.FormEvent) => {
     if (e) e.preventDefault();
     const cleaned = promptInput.trim();
@@ -224,6 +271,7 @@ export default function ReelFactoryChatbotPage() {
       tone,
       duration_seconds: duration,
       voice_name: voiceName,
+      voice_rate: voiceRate,
       aspect_ratio: "9:16",
       include_watermark: false,
     });
@@ -260,7 +308,42 @@ export default function ReelFactoryChatbotPage() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <nav className="flex items-center gap-1 sm:gap-1.5">
+            <Link
+              href="/dashboard"
+              className="hidden items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-panel hover:text-white md:inline-flex"
+            >
+              <LayoutDashboard className="h-3.5 w-3.5" />
+              <span>Dashboard</span>
+            </Link>
+            <Link
+              href="/scripts"
+              className="hidden items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-panel hover:text-white md:inline-flex"
+            >
+              <FileText className="h-3.5 w-3.5" />
+              <span>Scripts</span>
+            </Link>
+            <Link
+              href="/studio"
+              className="hidden items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-panel hover:text-white sm:inline-flex"
+            >
+              <Clapperboard className="h-3.5 w-3.5" />
+              <span>Studio</span>
+            </Link>
+            <Link
+              href="/library"
+              className="hidden items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-panel hover:text-white sm:inline-flex"
+            >
+              <Film className="h-3.5 w-3.5" />
+              <span>History</span>
+            </Link>
+            <Link
+              href="/settings"
+              className="hidden items-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium text-slate-300 hover:bg-panel hover:text-white lg:inline-flex"
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span>Settings</span>
+            </Link>
             {turns.length > 0 && (
               <button
                 type="button"
@@ -279,7 +362,7 @@ export default function ReelFactoryChatbotPage() {
             >
               {theme === "dark" ? <Sun className="h-3.5 w-3.5" /> : <Moon className="h-3.5 w-3.5" />}
             </button>
-          </div>
+          </nav>
         </div>
       </header>
 
@@ -311,6 +394,7 @@ export default function ReelFactoryChatbotPage() {
                       tone: item.tone,
                       duration_seconds: item.duration,
                       voice_name: voiceName,
+                      voice_rate: voiceRate,
                       aspect_ratio: "9:16",
                       include_watermark: false,
                     });
@@ -436,6 +520,25 @@ export default function ReelFactoryChatbotPage() {
                         </button>
                         {turn.scriptExpanded && (
                           <div className="space-y-3 border-t border-panelBorder px-3.5 py-3 text-xs text-slate-300">
+                            {(job.script.title || job.script.on_screen_text || job.script.suggested_music_style) && (
+                              <div className="flex flex-wrap gap-2 text-[11px]">
+                                {job.script.title && (
+                                  <span className="rounded-md border border-panelBorder bg-panel px-2 py-1 font-medium text-slate-100">
+                                    Title: {job.script.title}
+                                  </span>
+                                )}
+                                {job.script.on_screen_text && (
+                                  <span className="rounded-md border border-sky-500/30 bg-sky-500/10 px-2 py-1 text-sky-300">
+                                    On-Screen: {job.script.on_screen_text}
+                                  </span>
+                                )}
+                                {job.script.suggested_music_style && (
+                                  <span className="rounded-md border border-panelBorder bg-panel px-2 py-1 text-slate-300">
+                                    BGM: {job.script.suggested_music_style}
+                                  </span>
+                                )}
+                              </div>
+                            )}
                             {job.script.full_narration && (
                               <p className="rounded-lg border border-panelBorder bg-panel/70 p-2.5 leading-relaxed text-slate-200">
                                 {job.script.full_narration}
@@ -558,11 +661,11 @@ export default function ReelFactoryChatbotPage() {
                         </div>
                         <button
                           type="button"
-                          onClick={() => void launchGeneration(turn.params, turn.id)}
+                          onClick={() => void retryFailedTurn(turn)}
                           className="inline-flex items-center gap-1.5 rounded-md bg-rose-500 px-3 py-1.5 text-xs font-semibold text-white hover:bg-rose-400"
                         >
                           <RefreshCw className="h-3.5 w-3.5" />
-                          Retry
+                          {turn.jobId ? "Retry Failed Stage" : "Retry"}
                         </button>
                       </div>
                     )}
@@ -624,6 +727,22 @@ export default function ReelFactoryChatbotPage() {
                 {VOICE_OPTIONS.map((v) => (
                   <option key={v.id} value={v.id} className="bg-panel text-slate-100">
                     {v.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            <label className="flex items-center gap-1.5 rounded-full border border-panelBorder bg-panel px-2.5 py-1 text-slate-300">
+              <span className="text-slate-400">Speed</span>
+              <select
+                aria-label="Voice Speed"
+                value={voiceRate}
+                onChange={(e) => setVoiceRate(e.target.value)}
+                className="bg-transparent font-medium text-slate-100 focus:outline-none"
+              >
+                {SPEED_OPTIONS.map((s) => (
+                  <option key={s.value} value={s.value} className="bg-panel text-slate-100">
+                    {s.label}
                   </option>
                 ))}
               </select>

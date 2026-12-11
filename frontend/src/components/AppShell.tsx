@@ -28,17 +28,18 @@ import { api, AuthUser } from "@/lib/api";
 import { useSaaS } from "@/components/SaaSProvider";
 
 const NAV_ITEMS = [
+  { href: "/", label: "Create Reel", icon: Sparkles },
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/topics", label: "Topic Discovery", icon: Compass },
-  { href: "/scripts", label: "AI Script Generator", icon: FileText },
-  { href: "/studio", label: "AI Reels Generator", icon: Clapperboard },
+  { href: "/scripts", label: "Script Editor", icon: FileText },
+  { href: "/studio", label: "Scene Manager & Preview", icon: Clapperboard },
   { href: "/clips", label: "Clip Library", icon: FileVideo },
   { href: "/editor", label: "Video Editor", icon: Scissors },
   { href: "/models", label: "AI Models & Engine", icon: Cpu },
-  { href: "/library", label: "Export History", icon: Film },
+  { href: "/library", label: "Content History", icon: Film },
   { href: "/calendar", label: "Content Calendar", icon: Calendar },
   { href: "/brand", label: "Brand Settings", icon: Palette },
-  { href: "/settings", label: "Account & Settings", icon: Settings },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function AppShell({

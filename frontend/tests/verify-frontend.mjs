@@ -184,12 +184,18 @@ const indexHtml = fs.readFileSync(path.join(SERVER_APP_DIR, "index.html"), "utf-
 const normalizedIndexHtml = indexHtml.replace(/<!--[\s\S]*?-->/g, "");
 for (const expectedText of [
   "ReelFactory AI Chatbot",
+  "Dashboard",
+  "Scripts",
+  "Studio",
+  "History",
+  "Settings",
   "Tone",
   "Duration",
   "15s",
   "30s",
   "60s",
   "Voice",
+  "Speed",
 ]) {
   assert.ok(
     normalizedIndexHtml.includes(expectedText),

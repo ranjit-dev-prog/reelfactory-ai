@@ -453,12 +453,15 @@ export interface ChatbotSceneItem {
 }
 
 export interface ChatbotScriptData {
+  title?: string;
   hook_3s?: string;
   intro_5s?: string;
   main_body?: string;
   ending?: string;
   cta?: string;
   full_narration?: string;
+  on_screen_text?: string;
+  suggested_music_style?: string;
   caption_text?: string;
   hashtags?: string[];
   factual_notes?: string;
@@ -471,6 +474,7 @@ export interface ChatbotGeneratePayload {
   tone: "Engaging" | "Storytelling" | "Educational" | "Suspense";
   duration_seconds: 15 | 30 | 60;
   voice_name: string;
+  voice_rate?: string;
   aspect_ratio?: "9:16" | "16:9" | "1:1";
   include_watermark?: boolean;
   music_track?: string;
@@ -857,4 +861,6 @@ export const api = {
       body: JSON.stringify(payload),
     }),
   getPipelineJob: (jobId: string) => request<ChatbotJobStatus>(`/pipeline/jobs/${jobId}`),
+  retryPipelineJob: (jobId: string) =>
+    request<ChatbotJobCreated>(`/pipeline/jobs/${jobId}/retry`, { method: "POST" }),
 };
