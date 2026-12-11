@@ -7,13 +7,16 @@ import re
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
+from fastapi import APIRouter, BackgroundTasks, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 
 from app.config import get_settings
 from app.database import db_session, safe_json_loads, utc_now_iso
 from app.models import (
     CAMERA_MOVEMENTS,
+    ChatbotGenerateRequest,
+    ChatbotJobCreatedOut,
+    ChatbotJobStatusOut,
     JobOut,
     ProjectOut,
     RenderRequest,
@@ -25,6 +28,11 @@ from app.models import (
 )
 from app.security import enforce_ai_rate_limit, require_resource_access, write_audit_log
 from app.services.ai_provider import AIProviderError
+from app.services.chatbot_pipeline import (
+    create_chatbot_pipeline_job_record,
+    dispatch_chatbot_job_worker,
+    get_chatbot_job_status,
+)
 from app.services.job_manager import enqueue_render_job
 from app.services.music_service import BUILTIN_TRACKS
 from app.services.project_repo import get_brand_settings, get_project_out
@@ -522,3 +530,33 @@ def download_rendered_video(project_id: str, request: Request) -> FileResponse:
         media_type="video/mp4",
         filename=f"{safe_name}_1080x1920.mp4",
     )
+
+
+@router.post(
+    "/pipeline/generate",
+    response_model=ChatbotJobCreatedOut,
+    dependencies=[Depends(enforce_ai_rate_limit)],
+)
+def start_chatbot_pipeline(
+    req: ChatbotGenerateRequest,
+    background_tasks: BackgroundTasks,
+    request: Request,
+) -> ChatbotJobCreatedOut:
+    """Create a 4-stage chatbot reel job, schedule BackgroundTasks worker, and return <300ms."""
+    user = getattr(request.state, "user", None)
+    user_id = user.get("id") if isinstance(user, dict) else None
+    created, req_data = create_chatbot_pipeline_job_record(req, user_id=user_id)
+    background_tasks.add_task(dispatch_chatbot_job_worker, created.job_id, created.project_id, req_data)
+    write_audit_log("pipeline.chatbot_generate", f"job:{created.job_id}", req.prompt[:120], request=request)
+    return created
+
+
+@router.get("/pipeline/jobs/{job_id}", response_model=ChatbotJobStatusOut)
+def get_chatbot_pipeline_job(job_id: str, request: Request) -> ChatbotJobStatusOut:
+    """Poll real-time 4-stage chatbot job progress, script, voiceover, clips, and final MP4."""
+    job_status, owner_user_id = get_chatbot_job_status(job_id)
+    if not job_status:
+        raise HTTPException(status_code=404, detail="Pipeline job not found.")
+    if owner_user_id is not None:
+        require_resource_access(request, owner_user_id)
+    return job_status

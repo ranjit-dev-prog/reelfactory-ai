@@ -444,7 +444,7 @@ async def plan_scenes_for_script(
     provider: str = "auto",
 ) -> list[dict[str, Any]]:
     """Break script into 5-8 cohesive visual scenes with camera movements and image prompts."""
-    scene_count = max(5, min(8, scene_count))
+    scene_count = max(3, min(8, scene_count))
     full_narration = str(script_parts.get("full_narration") or "").strip()
     segments = _split_narration_into_scenes(full_narration, scene_count)
     settings = get_settings()
@@ -793,6 +793,43 @@ async def generate_huggingface_image(prompt: str, dest_path: Path) -> Path:
         return dest_path
 
 
+async def fetch_pexels_image(
+    query: str, dest_path: Path, skip_urls: set[str]
+) -> Optional[tuple[Path, str, str]]:
+    """Fetch a high-resolution portrait photo from Pexels API when PEXELS_API_KEY is configured."""
+    settings = get_settings()
+    if not settings.pexels_api_key:
+        return None
+    try:
+        async with httpx.AsyncClient(
+            timeout=18.0,
+            headers={"Authorization": settings.pexels_api_key},
+        ) as client:
+            resp = await client.get(
+                "https://api.pexels.com/v1/search",
+                params={"query": query, "orientation": "portrait", "per_page": 8},
+            )
+            if resp.status_code != 200:
+                return None
+            photos = resp.json().get("photos") or []
+            for photo in photos:
+                src = photo.get("src") or {}
+                url = src.get("large2x") or src.get("portrait") or src.get("original")
+                if not url or url in skip_urls:
+                    continue
+                img_resp = await client.get(url, follow_redirects=True)
+                if img_resp.status_code != 200 or len(img_resp.content) < 25_000:
+                    continue
+                if _image_quality_ok(img_resp.content, min_short_side=500, max_aspect=2.8):
+                    normalize_image_bytes_to_vertical(img_resp.content, dest_path)
+                    skip_urls.add(url)
+                    photographer = photo.get("photographer") or "Pexels"
+                    return dest_path, url, f"Pexels ({photographer})"
+    except Exception:
+        return None
+    return None
+
+
 async def acquire_scene_visual(
     project_id: str,
     scene: dict[str, Any],
@@ -833,7 +870,19 @@ async def acquire_scene_visual(
                 return hit[0], "wikimedia", hit[2]
         raise AIProviderError(f"No Wikimedia Commons images found for '{queries[0] if queries else topic_title}'.")
 
+    if source_mode == "pexels":
+        for q in [*queries[:3], topic_title]:
+            hit = await fetch_pexels_image(q, dest, used_urls)
+            if hit:
+                return hit[0], "pexels", hit[2]
+        raise AIProviderError(f"No Pexels photos found for '{queries[0] if queries else topic_title}'.")
+
     if source_mode == "auto_free":
+        if settings.pexels_api_key:
+            for q in [*queries[:3], topic_title]:
+                hit = await fetch_pexels_image(q, dest, used_urls)
+                if hit:
+                    return hit[0], "pexels", hit[2]
         if settings.hf_api_token:
             try:
                 await generate_huggingface_image(scene["image_prompt"], dest)

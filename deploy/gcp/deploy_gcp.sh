@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Cost-aware GCP Deployment Script for ReelFactory AI
+# Cost-aware GCP Cloud Run Deployment Script for ReelFactory AI
 # Prerequisites:
 #   1. Google Cloud SDK (`gcloud`) installed & authenticated (`gcloud auth login`)
 #   2. Billing enabled on your GCP project
 #   3. Set GCP_PROJECT_ID (or run `gcloud config set project <id>`)
+#
+# Quick Secret Manager Setup (run once before deploying, replace placeholder values):
+#   printf "%s" "YOUR_GEMINI_API_KEY" | gcloud secrets create reelfactory-gemini-api-key --data-file=-
+#   printf "%s" "YOUR_OPENAI_API_KEY" | gcloud secrets create reelfactory-openai-api-key --data-file=-
+#   printf "%s" "YOUR_PEXELS_API_KEY" | gcloud secrets create reelfactory-pexels-api-key --data-file=-
+#   printf "%s" "YOUR_JWT_SECRET_KEY" | gcloud secrets create reelfactory-jwt-secret-key --data-file=-
+#
+# Or pass inline env overrides on Cloud Run deploy:
+#   gcloud run services update reelfactory-api --region=us-central1 \
+#     --update-env-vars="GEMINI_API_KEY=...,OPENAI_API_KEY=...,PEXELS_API_KEY=...,JWT_SECRET_KEY=..."
 
 export CLOUDSDK_METRICS_ENVIRONMENT="${CLOUDSDK_METRICS_ENVIRONMENT:-datacloud.antigravity}"
 
@@ -40,13 +50,13 @@ fi
 
 CLOUD_RUN_CPU="2"
 CLOUD_RUN_MEM="4Gi"
-CLOUD_RUN_MAX="4"
+CLOUD_RUN_MAX="3"
 CPU_THROTTLE_FLAG=("--no-cpu-throttling")
 if [[ "${ZERO_COST}" == "true" ]]; then
-  CLOUD_RUN_CPU="1"
-  CLOUD_RUN_MEM="2Gi"
-  CLOUD_RUN_MAX="2"
-  CPU_THROTTLE_FLAG=("--cpu-throttling")
+  CLOUD_RUN_CPU="2"
+  CLOUD_RUN_MEM="4Gi"
+  CLOUD_RUN_MAX="3"
+  CPU_THROTTLE_FLAG=("--no-cpu-throttling")
 fi
 
 if [[ -z "${PROJECT_ID}" ]]; then
@@ -232,6 +242,15 @@ fi
 if gcloud secrets describe "reelfactory-gemini-api-key" >/dev/null 2>&1; then
   SECRET_BINDINGS="${SECRET_BINDINGS},GEMINI_API_KEY=reelfactory-gemini-api-key:latest"
 fi
+if gcloud secrets describe "reelfactory-openai-api-key" >/dev/null 2>&1; then
+  SECRET_BINDINGS="${SECRET_BINDINGS},OPENAI_API_KEY=reelfactory-openai-api-key:latest"
+fi
+if gcloud secrets describe "reelfactory-pexels-api-key" >/dev/null 2>&1; then
+  SECRET_BINDINGS="${SECRET_BINDINGS},PEXELS_API_KEY=reelfactory-pexels-api-key:latest"
+fi
+if gcloud secrets describe "reelfactory-jwt-secret-key" >/dev/null 2>&1; then
+  SECRET_BINDINGS="${SECRET_BINDINGS},JWT_SECRET_KEY=reelfactory-jwt-secret-key:latest"
+fi
 
 IMAGE_URI="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO_NAME}/reelfactory-api:latest"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -246,15 +265,17 @@ gcloud run deploy "${SERVICE_NAME}" \
   --region="${REGION}" \
   --platform=managed \
   --allow-unauthenticated \
+  --port=8080 \
   --memory="${CLOUD_RUN_MEM}" \
   --cpu="${CLOUD_RUN_CPU}" \
   --timeout=900 \
+  --cpu-boost \
   "${CPU_THROTTLE_FLAG[@]}" \
   --min-instances=0 \
   --max-instances="${CLOUD_RUN_MAX}" \
   "${SQL_FLAG[@]}" \
   "${VPC_FLAG[@]}" \
-  --set-env-vars="ENVIRONMENT=production,REQUIRE_USER_AUTH=true,QUEUE_MODE=cloud_tasks,GCS_BUCKET=${GCS_BUCKET},GCP_PROJECT_ID=${PROJECT_ID},GCP_REGION=${REGION},CLOUD_TASKS_QUEUE=${TASKS_QUEUE},FRONTEND_ORIGIN=${FRONTEND_ORIGIN},OLLAMA_BASE_URL=${OLLAMA_BASE_URL},OLLAMA_MODEL=${OLLAMA_MODEL},SERVICE_ACCOUNT_EMAIL=${RUNTIME_SA},LOG_LEVEL=INFO" \
+  --set-env-vars="ENVIRONMENT=production,REQUIRE_USER_AUTH=false,QUEUE_MODE=local,GCS_BUCKET=${GCS_BUCKET},GCS_BUCKET_NAME=${GCS_BUCKET},GCP_PROJECT_ID=${PROJECT_ID},GCP_REGION=${REGION},CLOUD_TASKS_QUEUE=${TASKS_QUEUE},FRONTEND_ORIGIN=${FRONTEND_ORIGIN},OLLAMA_BASE_URL=${OLLAMA_BASE_URL},OLLAMA_MODEL=${OLLAMA_MODEL},SERVICE_ACCOUNT_EMAIL=${RUNTIME_SA},LOG_LEVEL=INFO" \
   --set-secrets="${SECRET_BINDINGS}"
 
 SERVICE_URL="$(gcloud run services describe "${SERVICE_NAME}" --region="${REGION}" --format='value(status.url)')"

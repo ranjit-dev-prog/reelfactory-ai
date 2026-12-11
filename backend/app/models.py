@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 from pydantic import BaseModel, Field
 
 TOPIC_CATEGORIES = [
@@ -468,3 +468,59 @@ class EditorTimelineOut(BaseModel):
     error_message: Optional[str] = None
     created_at: str
     updated_at: str
+
+
+class ChatbotGenerateRequest(BaseModel):
+    prompt: str = Field(min_length=3, max_length=2000)
+    tone: Literal["Engaging", "Storytelling", "Educational", "Suspense"] = "Engaging"
+    duration_seconds: Literal[15, 30, 60] = 30
+    voice_name: str = Field(default="en-US-AndrewNeural", max_length=80)
+    aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
+    include_watermark: bool = False
+    music_track: str = Field(default="ambient_deep_space", max_length=60)
+
+
+class ChatbotStageItem(BaseModel):
+    key: str
+    label: str
+    status: Literal["pending", "running", "completed", "failed"] = "pending"
+
+
+class ChatbotSceneOut(BaseModel):
+    scene_index: int
+    narration: str
+    visual_prompt: str
+    camera_movement: str = "zoom_in"
+    image_url: Optional[str] = None
+    duration_sec: float = 0.0
+    source_attribution: str = ""
+
+
+class ChatbotJobCreatedOut(BaseModel):
+    job_id: str
+    project_id: str
+    status: str = "queued"
+    progress: int = 0
+    current_step: str = "Queued for story & script generation"
+
+
+class ChatbotJobStatusOut(BaseModel):
+    job_id: str
+    project_id: Optional[str] = None
+    status: str
+    progress: int = 0
+    current_step: str = ""
+    tone: str = "Engaging"
+    duration_seconds: int = 30
+    voice_name: str = "en-US-AndrewNeural"
+    stages: list[ChatbotStageItem] = Field(default_factory=list)
+    script: Optional[dict[str, Any]] = None
+    audio_url: Optional[str] = None
+    clips: list[ChatbotSceneOut] = Field(default_factory=list)
+    video_url: Optional[str] = None
+    thumbnail_url: Optional[str] = None
+    storage_url: Optional[str] = None
+    duration_sec: Optional[float] = None
+    error_message: Optional[str] = None
+    created_at: Optional[str] = None
+    updated_at: Optional[str] = None

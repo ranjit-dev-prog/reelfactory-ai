@@ -447,6 +447,18 @@ def _apply_migrations(conn: Any) -> None:
             (6, "add_password_reset_tokens", now),
         )
 
+    if 7 not in applied:
+        job_cols = {
+            r["name"]
+            for r in conn.execute("PRAGMA table_info(jobs)").fetchall()
+        }
+        if "metadata_json" not in job_cols:
+            conn.execute("ALTER TABLE jobs ADD COLUMN metadata_json TEXT;")
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (7, "add_jobs_metadata_json", now),
+        )
+
 
 def init_db() -> None:
     """Create tables, apply pending schema migrations, and seed default brand settings."""
@@ -454,7 +466,7 @@ def init_db() -> None:
         # Fast path on warm/migrated cloud PostgreSQL: skip redundant DDL when latest migration is applied
         try:
             row = conn.execute(
-                "SELECT 1 AS ok FROM schema_migrations WHERE version = 6"
+                "SELECT 1 AS ok FROM schema_migrations WHERE version = 7"
             ).fetchone()
             if row:
                 return
@@ -551,6 +563,7 @@ def init_db() -> None:
                 status TEXT NOT NULL,
                 progress INTEGER NOT NULL DEFAULT 0,
                 current_step TEXT NOT NULL DEFAULT 'Queued',
+                metadata_json TEXT,
                 error_message TEXT,
                 started_at TEXT,
                 completed_at TEXT,

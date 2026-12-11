@@ -21,6 +21,19 @@ from app.services.task_queue import queue_backend_name
 router = APIRouter(prefix="/system", tags=["system"])
 
 
+@router.get("/health")
+def system_health():
+    settings = get_settings()
+    ffmpeg_exe = resolve_ffmpeg_executable(settings.ffmpeg_path_override)
+    return {
+        "status": "ok",
+        "database": "connected" if check_db_health() else "error",
+        "database_backend": db_backend_name(),
+        "ffmpeg_available": bool(ffmpeg_exe),
+        "queue_backend": queue_backend_name(),
+    }
+
+
 @router.get("/ollama/health", response_model=OllamaHealthResponse)
 async def get_ollama_health() -> OllamaHealthResponse:
     info = await probe_ollama_detailed()

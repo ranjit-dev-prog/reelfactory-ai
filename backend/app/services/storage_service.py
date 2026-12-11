@@ -295,5 +295,46 @@ class StorageManager:
             return dest
         return None
 
+    def get_access_url(
+        self,
+        file_path_or_key: str | Path | None,
+        fallback_local_prefix: str = "/outputs",
+        ttl_seconds: int = 3600,
+    ) -> Optional[str]:
+        """Return a GCS signed/public URL when configured, or clean local HTTP path."""
+        if not file_path_or_key:
+            return None
+        key = self.object_key_for_path(file_path_or_key)
+        if not key:
+            return None
+        clean_key = key.lstrip("/")
+        s = get_settings()
+
+        if self.is_gcs_configured():
+            if s.gcs_public_urls:
+                return f"https://storage.googleapis.com/{s.gcs_bucket.strip()}/{clean_key}"
+            try:
+                from datetime import timedelta
+
+                client = _get_gcs_client()
+                blob = client.bucket(s.gcs_bucket.strip()).blob(clean_key)
+                if blob.exists(timeout=15):
+                    signed = blob.generate_signed_url(
+                        version="v4",
+                        expiration=timedelta(seconds=max(60, ttl_seconds)),
+                        method="GET",
+                    )
+                    return str(signed)
+            except Exception as exc:
+                logger.debug("GCS signed URL fallback to local route for %s: %s", clean_key, exc)
+
+        if s.s3_public_base_url:
+            return f"{s.s3_public_base_url.rstrip('/')}/{clean_key}"
+
+        if clean_key.startswith("outputs/"):
+            rel_out = clean_key[len("outputs/") :]
+            return f"{fallback_local_prefix.rstrip('/')}/{rel_out}"
+        return f"/storage/{clean_key}"
+
 
 storage_manager = StorageManager()

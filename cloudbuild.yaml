@@ -4,13 +4,13 @@ substitutions:
   _SERVICE: reelfactory-api
 
 steps:
-  - name: python:3.12-slim
+  - name: python:3.11-slim
     id: backend-tests
     entrypoint: bash
     args:
       - -c
       - |
-        apt-get update && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+        apt-get update && apt-get install -y --no-install-recommends ffmpeg fontconfig fonts-dejavu-core curl
         pip install --no-cache-dir -r backend/requirements.txt
         cd backend && pytest -v
 
@@ -50,6 +50,15 @@ steps:
       - --image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}
       - --region=${_REGION}
       - --platform=managed
+      - --allow-unauthenticated
+      - --port=8080
+      - --memory=4Gi
+      - --cpu=2
+      - --timeout=900
+      - --cpu-boost
+      - --no-cpu-throttling
+      - --min-instances=0
+      - --max-instances=3
 
 images:
   - ${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_REPO}/${_SERVICE}:${SHORT_SHA}

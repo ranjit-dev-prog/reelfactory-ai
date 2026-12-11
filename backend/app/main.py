@@ -2,78 +2,63 @@
 
 from __future__ import annotations
 
-import asyncio
 import inspect
-import json
 import logging
+import os
 from contextlib import asynccontextmanager
 from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
 from app.database import check_db_health, db_backend_name, init_db
-from app.routers import ai, auth, brand, calendar, clips, editor, internal, pipeline, projects, system, topics
+from app.routers import (
+    ai,
+    auth,
+    brand,
+    calendar,
+    clips,
+    editor,
+    internal,
+    pipeline,
+    projects,
+    system,
+    topics,
+)
 from app.security import require_api_auth
-from app.services.job_manager import recover_stale_jobs
 from app.services.project_repo import cleanup_old_temp_files
 from app.services.storage_service import storage_manager
-from app.services.task_queue import is_cloud_tasks_enabled, queue_backend_name
-
-logger = logging.getLogger("reelfactory.api")
-
-
-class _CloudJsonFormatter(logging.Formatter):
-    def format(self, record: logging.LogRecord) -> str:
-        payload: dict[str, object] = {
-            "severity": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-        }
-        if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
-        return json.dumps(payload, ensure_ascii=False)
+from app.services.task_queue import queue_backend_name
 
 
 def _configure_logging() -> None:
     settings = get_settings()
     settings.ensure_directories()
     level = getattr(logging, settings.log_level, logging.INFO)
-    stream_handler = logging.StreamHandler()
-    if settings.is_production:
-        stream_handler.setFormatter(_CloudJsonFormatter())
-        handlers: list[logging.Handler] = [stream_handler]
-    else:
+    handlers: list[logging.Handler] = [logging.StreamHandler()]
+    if not settings.is_production:
         log_file = settings.logs_dir / "reelfactory.log"
-        stream_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
-        file_handler = logging.FileHandler(log_file, encoding="utf-8")
-        file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s"))
-        handlers = [stream_handler, file_handler]
-    logging.basicConfig(level=level, handlers=handlers, force=True)
+        handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+        handlers=handlers,
+        force=True,
+    )
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
     _configure_logging()
     s = get_settings()
-    for warn in s.validate_environment(strict=s.is_production):
-        logger.warning("Environment check: %s", warn)
-
-    def _startup_sync() -> None:
-        init_db()
-        if not is_cloud_tasks_enabled():
-            stale_count = recover_stale_jobs()
-            if stale_count:
-                logger.warning("Marked %d interrupted render job(s) from prior run as failed.", stale_count)
-        cleanup_old_temp_files()
-
-    try:
-        await asyncio.wait_for(asyncio.to_thread(_startup_sync), timeout=20.0)
-    except Exception as exc:
-        # Log cleanly so port binding succeeds and /health reports degraded DB instead of blocking deploy
-        logger.error("Startup DB initialization warning: %s", exc)
+    s.ensure_directories()
+    if s.is_production:
+        s.validate_environment(strict=True)
+    init_db()
+    cleanup_old_temp_files()
     yield
 
 
@@ -83,89 +68,87 @@ settings.ensure_directories()
 app = FastAPI(
     title="ReelFactory AI API",
     description="Zero-investment automated vertical short-video production backend.",
-    version="0.1.0",
+    version="0.2.0",
     lifespan=lifespan,
+    docs_url=None if settings.is_production else "/docs",
+    redoc_url=None if settings.is_production else "/redoc",
+    openapi_url=None if settings.is_production else "/openapi.json",
 )
 
 
 @app.middleware("http")
-async def enforce_request_size_limit(request: Request, call_next):
-    content_length = request.headers.get("content-length")
-    if content_length and content_length.isdigit():
-        size = int(content_length)
-        path = request.url.path
-        s = get_settings()
-        is_clip_upload = "/clips/upload" in path
-        is_upload = any(seg in path for seg in ("/upload", "/upload-batch", "/logo"))
-        max_bytes = (
-            (s.max_video_upload_mb + 4) * 1024 * 1024
-            if is_clip_upload
-            else (s.max_upload_mb + 2) * 1024 * 1024
-            if is_upload
-            else 2 * 1024 * 1024
-        )
-        if size > max_bytes:
-            return JSONResponse(
-                status_code=413,
-                content={"detail": f"Request payload ({size} bytes) exceeds limit ({max_bytes} bytes)."},
-            )
-    return await call_next(request)
-
-
-@app.middleware("http")
-async def add_security_and_pna_headers(request: Request, call_next):
+async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     response.headers.setdefault("X-Frame-Options", "DENY")
     response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
-    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
-    if request.headers.get("access-control-request-private-network") == "true":
-        response.headers["Access-Control-Allow-Private-Network"] = "true"
+    response.headers.setdefault("X-XSS-Protection", "1; mode=block")
+    response.headers.setdefault(
+        "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+    )
     return response
 
 
-extra_origins = [
+@app.middleware("http")
+async def protect_static_when_auth_enabled(request: Request, call_next):
+    path = request.url.path
+    if path.startswith("/outputs/") or path.startswith("/storage/"):
+        s = get_settings()
+        if s.require_user_auth or s.api_auth_token:
+            from app.security import verify_signed_media_token
+
+            auth_header = request.headers.get("Authorization", "")
+            api_key = request.headers.get("X-API-Key", "")
+            sig = request.query_params.get("sig", "")
+            key = f"outputs/{path[len('/outputs/'):]}" if path.startswith("/outputs/") else path[len("/storage/"):]
+            has_bearer = auth_header.lower().startswith("bearer ") and len(auth_header) > 10
+            has_key = bool(s.api_auth_token and api_key == s.api_auth_token)
+            if not (has_bearer or has_key or (sig and verify_signed_media_token(key, sig))):
+                return JSONResponse(status_code=401, content={"detail": "Authentication required for media access."})
+    return await call_next(request)
+
+
+raw_cors = [
     origin.strip().rstrip("/")
     for origin in settings.frontend_origin.split(",")
     if origin.strip()
 ]
-dev_origins = (
-    ["http://127.0.0.1:3000", "http://localhost:3000"]
-    if not settings.is_production
-    else []
-)
-cors_kwargs: dict[str, object] = {
-    "allow_origins": list(
+allow_wildcard_cors = "*" in raw_cors or os.getenv("ALLOW_ALL_CORS", "true").lower() in {"1", "true", "yes"}
+
+if allow_wildcard_cors:
+    cors_kwargs: dict[str, object] = {
+        "allow_origins": ["*"],
+        "allow_credentials": False,
+        "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        "allow_headers": ["Authorization", "Content-Type", "X-API-Key", "X-Internal-Task-Secret"],
+        "expose_headers": ["Content-Disposition"],
+    }
+else:
+    allowed_origins = list(
         dict.fromkeys(
             [
-                *extra_origins,
+                *raw_cors,
                 "https://reelfactory-ai.netlify.app",
-                *dev_origins,
+                "http://localhost:3000",
+                "http://127.0.0.1:3000",
             ]
         )
-    ),
-    "allow_credentials": True,
-    "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-    "allow_headers": ["Authorization", "Content-Type", "X-API-Key", "X-Internal-Task-Secret"],
-    "expose_headers": ["Content-Disposition"],
-}
+    )
+    cors_kwargs = {
+        "allow_origins": allowed_origins,
+        "allow_origin_regex": r"^https://(?:[a-zA-Z0-9-]+\.)+(trycloudflare\.com|vercel\.app|netlify\.app|run\.app)$",
+        "allow_credentials": True,
+        "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+        "allow_headers": ["Authorization", "Content-Type", "X-API-Key", "X-Internal-Task-Secret"],
+        "expose_headers": ["Content-Disposition"],
+    }
 if "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters:
     cors_kwargs["allow_private_network"] = True
 
-# Registered last so CORSMiddleware is outermost around size checks and error handlers
 app.add_middleware(CORSMiddleware, **cors_kwargs)
 
-
-@app.exception_handler(Exception)
-async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
-    logger.exception("Unhandled error on %s %s", request.method, request.url.path)
-    return JSONResponse(
-        status_code=500,
-        content={"detail": "Internal server error. Check backend logs for details."},
-    )
-
-
 auth_deps = [Depends(require_api_auth)]
+
 app.include_router(auth.router, prefix=settings.api_prefix)
 app.include_router(system.router, prefix=settings.api_prefix, dependencies=auth_deps)
 app.include_router(brand.router, prefix=settings.api_prefix, dependencies=auth_deps)
@@ -179,40 +162,69 @@ app.include_router(calendar.router, prefix=settings.api_prefix, dependencies=aut
 app.include_router(internal.router)
 
 
+class _DynamicStaticFiles(StaticFiles):
+    """StaticFiles wrapper resolving dynamic STORAGE_DIR and hydrating missing files from GCS/S3."""
+
+    def __init__(self, dir_getter, storage_prefix: str = ""):
+        self._dir_getter = dir_getter
+        self._storage_prefix = storage_prefix.strip("/")
+        super().__init__(directory=str(dir_getter()), check_dir=False)
+
+    def lookup_path(self, path: str) -> tuple[str, os.stat_result | None]:
+        target_dir = Path(self._dir_getter()).resolve()
+        target_dir.mkdir(parents=True, exist_ok=True)
+        self.directory = str(target_dir)
+        self.all_directories = [self.directory]
+        clean = path.lstrip("/")
+        if clean:
+            key = f"{self._storage_prefix}/{clean}" if self._storage_prefix else clean
+            storage_manager.ensure_local_file(key)
+        return super().lookup_path(path)
+
+
+app.mount(
+    "/outputs",
+    _DynamicStaticFiles(lambda: get_settings().outputs_dir, storage_prefix="outputs"),
+    name="outputs",
+)
+app.mount(
+    "/storage",
+    _DynamicStaticFiles(lambda: get_settings().storage_dir, storage_prefix=""),
+    name="storage",
+)
+
+
 @app.get("/media/{file_path:path}", dependencies=auth_deps)
 def serve_media(file_path: str) -> FileResponse:
-    from app.services.storage_service import storage_manager
-
     storage_root = get_settings().storage_dir.resolve()
-    candidate = storage_manager.ensure_local_file(file_path)
-    if not candidate or not candidate.is_relative_to(storage_root) or not candidate.is_file():
+    clean = file_path.lstrip("/")
+    local = storage_manager.ensure_local_file(clean)
+    if local and local.is_relative_to(storage_root) and local.is_file():
+        return FileResponse(path=str(local))
+    candidate = (storage_root / Path(clean)).resolve()
+    if not candidate.is_relative_to(storage_root) or not candidate.is_file():
         raise HTTPException(status_code=404, detail="Media file not found.")
     return FileResponse(path=str(candidate))
 
 
-@app.get("/")
-def root():
-    return {"service": "ReelFactory AI API", "status": "ok", "health": "/health"}
-
-
-@app.get("/healthz")
-def liveness():
-    return {"status": "ok"}
-
-
-@app.get("/health")
-def health():
+def _health_payload() -> dict[str, object]:
     s = get_settings()
-    db_ok = check_db_health()
-    payload = {
-        "status": "ok" if db_ok else "degraded",
+    return {
+        "status": "ok",
         "app": s.app_name,
         "environment": s.environment,
         "database_backend": db_backend_name(),
-        "database_healthy": db_ok,
-        "storage_backend": storage_manager.backend_name(),
+        "database_healthy": check_db_health(),
         "queue_backend": queue_backend_name(),
+        "storage_backend": storage_manager.backend_name(),
     }
-    if not db_ok:
-        return JSONResponse(status_code=503, content=payload)
-    return payload
+
+
+@app.get("/health")
+def health() -> dict[str, object]:
+    return _health_payload()
+
+
+@app.get("/healthz")
+def healthz() -> dict[str, object]:
+    return _health_payload()

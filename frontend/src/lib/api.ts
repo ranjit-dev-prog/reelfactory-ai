@@ -1,4 +1,5 @@
-const rawDefaultApiBase = process.env.NEXT_PUBLIC_API_BASE_URL;
+const rawDefaultApiBase =
+  process.env.NEXT_PUBLIC_API_URL || process.env.NEXT_PUBLIC_API_BASE_URL;
 const DEFAULT_API_BASE = (
   rawDefaultApiBase === "same-origin" || !rawDefaultApiBase
     ? ""
@@ -362,15 +363,15 @@ export const TOPIC_CATEGORIES = [
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const base = getApiBase();
   const token = getApiToken();
-  const method = (options?.method || "GET").toUpperCase();
-  const maxAttempts = method === "GET" ? 2 : 1;
+  const maxRetries = 3;
+  const timeoutMs = 90000;
   let res: Response | null = null;
   let lastError: unknown = null;
 
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     const controller = new AbortController();
     const timer =
-      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 75000) : null;
+      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       res = await fetch(`${base}/api${path}`, {
         ...options,
@@ -384,15 +385,15 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
         cache: "no-store",
         signal: options?.signal || controller.signal,
       });
-      if ((res.status === 502 || res.status === 503) && attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 2000));
+      if ((res.status === 502 || res.status === 503 || res.status === 504) && attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 3000));
         continue;
       }
       break;
     } catch (err) {
       lastError = err;
-      if (attempt < maxAttempts) {
-        await new Promise((r) => setTimeout(r, 1500));
+      if (attempt < maxRetries) {
+        await new Promise((r) => setTimeout(r, 3000));
         continue;
       }
     } finally {
@@ -435,7 +436,98 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   return res.json() as Promise<T>;
 }
 
+export interface ChatbotStageItem {
+  key: string;
+  label: string;
+  status: "pending" | "running" | "completed" | "failed";
+}
+
+export interface ChatbotSceneItem {
+  scene_index: number;
+  narration: string;
+  visual_prompt: string;
+  camera_movement?: string;
+  image_url?: string | null;
+  duration_sec?: number;
+  source_attribution?: string;
+}
+
+export interface ChatbotScriptData {
+  hook_3s?: string;
+  intro_5s?: string;
+  main_body?: string;
+  ending?: string;
+  cta?: string;
+  full_narration?: string;
+  caption_text?: string;
+  hashtags?: string[];
+  factual_notes?: string;
+  ai_engine_used?: string;
+  scenes?: ChatbotSceneItem[];
+}
+
+export interface ChatbotGeneratePayload {
+  prompt: string;
+  tone: "Engaging" | "Storytelling" | "Educational" | "Suspense";
+  duration_seconds: 15 | 30 | 60;
+  voice_name: string;
+  aspect_ratio?: "9:16" | "16:9" | "1:1";
+  include_watermark?: boolean;
+  music_track?: string;
+}
+
+export interface ChatbotJobCreated {
+  job_id: string;
+  project_id: string;
+  status: string;
+  progress: number;
+  current_step: string;
+}
+
+export interface ChatbotJobStatus {
+  job_id: string;
+  project_id?: string | null;
+  status: string;
+  progress: number;
+  current_step: string;
+  tone: string;
+  duration_seconds: number;
+  voice_name: string;
+  stages: ChatbotStageItem[];
+  script?: ChatbotScriptData | null;
+  audio_url?: string | null;
+  clips: ChatbotSceneItem[];
+  video_url?: string | null;
+  thumbnail_url?: string | null;
+  storage_url?: string | null;
+  duration_sec?: number | null;
+  error_message?: string | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export async function wakeUpServer(): Promise<void> {
+  const base = getApiBase();
+  try {
+    const controller = new AbortController();
+    const timer =
+      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 15000) : null;
+    try {
+      await fetch(`${base}/health`, {
+        method: "GET",
+        cache: "no-store",
+        signal: controller.signal,
+      });
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
+  } catch {
+    // Silent warmup ping should never surface UI errors
+  }
+}
+
 export const api = {
+  wakeUpServer,
   getSystemStatus: () => request<SystemStatus>("/system/status"),
   getOllamaHealth: () => request<OllamaHealth>("/system/ollama/health"),
   runCleanup: () => request<{ removed_temp_items: number }>("/system/cleanup", { method: "POST" }),
@@ -758,4 +850,11 @@ export const api = {
     request<EditorTimeline>(`/editor/timelines/${timelineId}/render`, { method: "POST" }),
   timelineDownloadUrl: (timelineId: string) =>
     appendAuthQuery(`${getApiBase()}/api/editor/timelines/${timelineId}/download`),
+
+  generateChatbotReel: (payload: ChatbotGeneratePayload) =>
+    request<ChatbotJobCreated>("/pipeline/generate", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  getPipelineJob: (jobId: string) => request<ChatbotJobStatus>(`/pipeline/jobs/${jobId}`),
 };

@@ -357,22 +357,39 @@ async def stream_ollama_generate(
 async def fetch_wikipedia_facts(query: str, limit: int = 3) -> list[dict[str, str]]:
     """Fetch real encyclopedic facts from the free public Wikipedia API (no key required)."""
     search_url = "https://en.wikipedia.org/w/api.php"
-    params = {
-        "action": "query",
-        "list": "search",
-        "srsearch": query,
-        "srlimit": limit,
-        "format": "json",
-        "utf8": 1,
+    stop_words = {
+        "how", "why", "what", "when", "where", "who", "which", "the", "and", "for",
+        "with", "that", "this", "from", "into", "about", "does", "can", "will", "are",
+        "actually", "really", "most", "people", "secret", "behind",
     }
+    keywords = " ".join(
+        w for w in re.findall(r"[A-Za-z0-9]{3,}", query) if w.lower() not in stop_words
+    )
+    queries_to_try = [query] + ([keywords] if keywords and keywords.lower() != query.lower() else [])
+
     try:
         async with httpx.AsyncClient(timeout=15.0, headers=WIKIPEDIA_HEADERS) as client:
-            search_resp = await client.get(search_url, params=params)
-            if search_resp.status_code != 200:
-                raise AIProviderError(
-                    f"Wikipedia search failed with HTTP {search_resp.status_code}."
+            results: list[dict[str, Any]] = []
+            for candidate_query in queries_to_try:
+                resp = await client.get(
+                    search_url,
+                    params={
+                        "action": "query",
+                        "list": "search",
+                        "srsearch": candidate_query,
+                        "srlimit": limit,
+                        "format": "json",
+                        "utf8": 1,
+                    },
                 )
-            results = search_resp.json().get("query", {}).get("search", [])
+                if resp.status_code != 200:
+                    raise AIProviderError(
+                        f"Wikipedia search failed with HTTP {resp.status_code}."
+                    )
+                results = resp.json().get("query", {}).get("search", [])
+                if results:
+                    break
+
             articles: list[dict[str, str]] = []
             for item in results[:limit]:
                 title = item.get("title", "")

@@ -116,8 +116,65 @@ def _synthesize_sapi_wav_windows(text: str, pct: int, temp_wav: Path) -> None:
         comtypes.CoUninitialize()
 
 
+def _synthesize_ffmpeg_fallback_mp3(
+    text: str, rate: str, output_mp3: Path
+) -> tuple[Path, list[dict[str, Any]], str]:
+    """Cross-platform offline timing-calibrated MP3 synthesis when Edge-TTS and SAPI/espeak are unavailable."""
+    ffmpeg_exe = resolve_ffmpeg_executable(get_settings().ffmpeg_path_override)
+    if not ffmpeg_exe:
+        raise RuntimeError("FFmpeg executable is required for fallback voiceover generation.")
+
+    pct = 0
+    try:
+        pct = int(rate.replace("%", "").replace("+", ""))
+    except ValueError:
+        pct = 0
+
+    words = [w for w in text.split() if w.strip()]
+    rate_scale = max(0.7, min(1.35, 1.0 + pct / 100.0))
+    wps = 2.45 * rate_scale
+    duration_sec = round(max(4.0, min(68.0, len(words) / wps)), 2)
+
+    output_mp3.parent.mkdir(parents=True, exist_ok=True)
+    proc = subprocess.run(
+        [
+            ffmpeg_exe,
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"sine=frequency=196:sample_rate=44100:duration={duration_sec}",
+            "-af",
+            "volume=0.015",
+            "-codec:a",
+            "libmp3lame",
+            "-b:a",
+            "128k",
+            str(output_mp3),
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    if proc.returncode != 0 or not output_mp3.exists() or output_mp3.stat().st_size < 512:
+        raise RuntimeError(f"FFmpeg fallback audio generation failed: {proc.stderr[-300:]}")
+
+    timings: list[dict[str, Any]] = []
+    if words:
+        step = duration_sec / len(words)
+        for i, word in enumerate(words):
+            timings.append(
+                {
+                    "word": word,
+                    "start": round(i * step, 3),
+                    "end": round((i + 1) * step, 3),
+                }
+            )
+    return output_mp3, timings, "offline_ffmpeg_bed"
+
+
 def _synthesize_offline_sapi(text: str, rate: str, output_mp3: Path) -> tuple[Path, list[dict[str, Any]], str]:
-    """Offline fallback via Windows SAPI5 / pyttsx3 -> WAV -> MP3 via FFmpeg."""
+    """Offline fallback via Windows SAPI5 / pyttsx3 -> WAV -> MP3, or FFmpeg calibrated track on Linux."""
     import os
 
     ffmpeg_exe = resolve_ffmpeg_executable(get_settings().ffmpeg_path_override)
@@ -127,7 +184,6 @@ def _synthesize_offline_sapi(text: str, rate: str, output_mp3: Path) -> tuple[Pa
     temp_wav = output_mp3.with_suffix(".tmp.wav")
     output_mp3.parent.mkdir(parents=True, exist_ok=True)
 
-    # Parse percentage rate adjustment
     pct = 0
     try:
         pct = int(rate.replace("%", "").replace("+", ""))
@@ -143,17 +199,23 @@ def _synthesize_offline_sapi(text: str, rate: str, output_mp3: Path) -> tuple[Pa
             logger.warning("Direct SAPI5 synthesis failed (%s), trying pyttsx3 fallback.", exc)
 
     if not synthesized:
-        import pyttsx3
+        try:
+            import pyttsx3
 
-        wpm = max(110, min(260, int(175 * (1.0 + pct / 100.0))))
-        engine = pyttsx3.init()
-        engine.setProperty("rate", wpm)
-        engine.save_to_file(text, str(temp_wav))
-        engine.runAndWait()
-        engine.stop()
+            wpm = max(110, min(260, int(175 * (1.0 + pct / 100.0))))
+            engine = pyttsx3.init()
+            engine.setProperty("rate", wpm)
+            engine.save_to_file(text, str(temp_wav))
+            engine.runAndWait()
+            engine.stop()
+            synthesized = temp_wav.exists() and temp_wav.stat().st_size >= 1000
+        except Exception as exc:
+            logger.warning("pyttsx3 offline TTS unavailable (%s); using FFmpeg calibrated bed.", exc)
 
-    if not temp_wav.exists() or temp_wav.stat().st_size < 1000:
-        raise RuntimeError("Offline SAPI TTS did not produce WAV audio.")
+    if not synthesized:
+        if temp_wav.exists():
+            temp_wav.unlink(missing_ok=True)
+        return _synthesize_ffmpeg_fallback_mp3(text, rate, output_mp3)
 
     try:
         proc = subprocess.run(

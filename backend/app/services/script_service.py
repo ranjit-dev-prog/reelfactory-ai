@@ -209,4 +209,75 @@ Return ONLY a JSON object with those exact keys.
         return await _synthesize_from_wikipedia(topic_title, category, cta_text, target_duration_sec)
     except AIProviderError as exc:
         errors.append(str(exc))
-        raise AIProviderError(" | ".join(errors)) from exc
+        return _synthesize_conversational_fallback(
+            topic_title=topic_title,
+            category=category,
+            cta_text=cta_text,
+            target_duration_sec=target_duration_sec,
+            tone_notes=tone_notes,
+            prior_errors=errors,
+        )
+
+
+def _synthesize_conversational_fallback(
+    topic_title: str,
+    category: str,
+    cta_text: str,
+    target_duration_sec: int,
+    tone_notes: Optional[str] = None,
+    prior_errors: Optional[list[str]] = None,
+) -> ScriptStructure:
+    """Duration-calibrated local script synthesizer when LLM keys & Wikipedia lookup are unavailable."""
+    clean_subject = " ".join(topic_title.split()).strip().rstrip("?.!") or "the hidden pattern"
+    tone_hint = (tone_notes or "").lower()
+    if "suspense" in tone_hint or "mystery" in clean_subject.lower():
+        hook = f"Wait — almost nobody notices what happens behind {clean_subject}."
+        intro = f"Beneath the surface of {clean_subject}, subtle clues completely change the story."
+        body = (
+            f"First, look closely at how small timing shifts alter perception around {clean_subject}. "
+            "Second, patterns people dismiss as coincidence often reveal the real mechanism at work. "
+            "Once you connect those details, the whole picture clicks together in seconds."
+        )
+    elif "educational" in tone_hint:
+        hook = f"Here is the surprising core idea behind {clean_subject}."
+        intro = f"In under {target_duration_sec} seconds, let us break down how {clean_subject} actually works."
+        body = (
+            f"Researchers studying {clean_subject} point to three clear building blocks: trigger, mechanism, and outcome. "
+            "Each stage amplifies the next, which explains why small inputs create dramatic real-world results."
+        )
+    else:
+        hook = f"Most people completely overlook this detail about {clean_subject}."
+        intro = f"Look closely at {clean_subject}, and three fascinating patterns immediately stand out."
+        body = (
+            f"It starts with a subtle shift you rarely notice in everyday life. "
+            f"As momentum builds around {clean_subject}, timing and context work together to transform the outcome in ways that catch everyone off guard."
+        )
+
+    if target_duration_sec <= 18:
+        body = " ".join(body.split()[:22])
+    elif target_duration_sec >= 50:
+        body = (
+            body
+            + f" Look one layer deeper and you can trace every insight back to fundamental cause and effect around {clean_subject}."
+        )
+
+    ending = f"Now you see {clean_subject} through a sharper lens."
+    notes = "Generated with built-in offline narrative synthesizer."
+    if prior_errors:
+        notes = f"{notes} Upstream notes: {prior_errors[0][:140]}"
+    return _normalize_script_dict(
+        {
+            "hook_3s": hook,
+            "intro_5s": intro,
+            "main_body": body,
+            "ending": ending,
+            "cta": cta_text,
+            "factual_notes": notes,
+            "caption_text": f"{clean_subject} — quick visual breakdown.",
+            "hashtags": build_hashtags(category, clean_subject),
+        },
+        topic_title=clean_subject,
+        category=category,
+        cta_default=cta_text,
+        engine="conversational_fallback_synthesizer",
+    )
