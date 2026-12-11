@@ -220,7 +220,7 @@ function ForgotPasswordForm() {
               Back to Sign In
             </Link>
             <Link href="/settings" className="hover:text-sky-400">
-              API &amp; Engine Settings
+              Account Settings
             </Link>
           </div>
         </div>

@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  AlertTriangle,
   Calendar,
   Clapperboard,
   Compass,
@@ -25,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { api, AuthUser, isRemoteOriginMissingApi } from "@/lib/api";
+import { api, AuthUser } from "@/lib/api";
 import { useSaaS } from "@/components/SaaSProvider";
 
 const NAV_ITEMS = [
@@ -39,7 +38,7 @@ const NAV_ITEMS = [
   { href: "/library", label: "Export History", icon: Film },
   { href: "/calendar", label: "Content Calendar", icon: Calendar },
   { href: "/brand", label: "Brand Settings", icon: Palette },
-  { href: "/settings", label: "Account & API Config", icon: Settings },
+  { href: "/settings", label: "Account & Settings", icon: Settings },
 ];
 
 export function AppShell({
@@ -56,13 +55,11 @@ export function AppShell({
   const pathname = usePathname();
   const { theme, toggleTheme } = useSaaS();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [showRemoteWarning, setShowRemoteWarning] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
   const [authRequired, setAuthRequired] = useState(false);
   const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
-    setShowRemoteWarning(isRemoteOriginMissingApi());
     api
       .getAuthStatus()
       .then((res) => {
@@ -238,34 +235,6 @@ export function AppShell({
               >
                 Sign In / Register
               </Link>
-            </div>
-          )}
-          {showRemoteWarning && pathname !== "/settings" && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
-              <div className="flex items-start gap-2.5">
-                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <div>
-                  <div className="font-semibold">Cloud Backend API Endpoint Needed</div>
-                  <p className="mt-0.5 opacity-85">
-                    Configure <code>NEXT_PUBLIC_API_BASE_URL</code> on Netlify with your deployed HTTPS backend URL, or set an endpoint override in Account &amp; API Config.
-                  </p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                <Link
-                  href="/settings"
-                  className="inline-flex min-h-[44px] items-center rounded-lg bg-amber-400 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-amber-300"
-                >
-                  Configure API URL
-                </Link>
-                <button
-                  type="button"
-                  onClick={() => setShowRemoteWarning(false)}
-                  className="min-h-[44px] rounded-lg border border-amber-500/30 px-2.5 py-2 text-xs hover:bg-amber-500/15"
-                >
-                  Dismiss
-                </button>
-              </div>
             </div>
           )}
           {children}

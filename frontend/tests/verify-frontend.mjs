@@ -33,6 +33,8 @@ const forbiddenPatterns = [
   /API_AUTH_TOKEN/,
   /CLOUD_SQL_PASSWORD/,
   /AIzaSy/,
+  /Cloud Backend API Endpoint Needed/,
+  /Configure NEXT_PUBLIC_API_BASE_URL/,
 ];
 
 const allowSkipFiles = process.env.ALLOW_LOCAL_ENV_BUNDLE === "1";

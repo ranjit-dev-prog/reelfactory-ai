@@ -5,7 +5,7 @@ const DEFAULT_API_BASE = (
     : rawDefaultApiBase
 ).replace(/\/+$/, "");
 
-const API_BASE_STORAGE_KEY = "reelfactory_api_base";
+const LEGACY_API_BASE_STORAGE_KEY = "reelfactory_api_base";
 const API_TOKEN_STORAGE_KEY = "reelfactory_api_token";
 
 export const API_BASE = DEFAULT_API_BASE;
@@ -30,17 +30,10 @@ function _isLocalOrInsecureOnHttps(url: string): boolean {
 }
 
 export function getApiBase(): string {
+  // Always discard any stale client-saved backend URL overrides so all users stay on the production endpoint.
   if (typeof window !== "undefined") {
     try {
-      const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
-      if (saved && saved.trim()) {
-        const cleaned = saved.trim().replace(/\/+$/, "");
-        if (_isLocalOrInsecureOnHttps(cleaned)) {
-          window.localStorage.removeItem(API_BASE_STORAGE_KEY);
-        } else {
-          return cleaned;
-        }
-      }
+      window.localStorage.removeItem(LEGACY_API_BASE_STORAGE_KEY);
     } catch {
       // ignore storage errors
     }
@@ -49,29 +42,6 @@ export function getApiBase(): string {
     return "";
   }
   return DEFAULT_API_BASE;
-}
-
-export function isRemoteOriginMissingApi(): boolean {
-  if (typeof window === "undefined") return false;
-  const base = getApiBase();
-  const isHttpsSite = window.location.protocol === "https:";
-  if (!base && isHttpsSite && window.location.hostname.endsWith(".netlify.app")) {
-    return true;
-  }
-  if (isHttpsSite && base.startsWith("http://")) {
-    return true;
-  }
-  return false;
-}
-
-export function setApiBase(url: string): void {
-  if (typeof window === "undefined") return;
-  const cleaned = url.trim().replace(/\/+$/, "");
-  if (cleaned && !_isLocalOrInsecureOnHttps(cleaned)) {
-    window.localStorage.setItem(API_BASE_STORAGE_KEY, cleaned);
-  } else {
-    window.localStorage.removeItem(API_BASE_STORAGE_KEY);
-  }
 }
 
 export function getApiToken(): string {
@@ -431,17 +401,15 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
   }
 
   if (!res) {
-    if (isRemoteOriginMissingApi()) {
+    if (!base && typeof window !== "undefined" && window.location.protocol === "https:") {
       throw new Error(
-        `Cloud backend API URL is not configured for this hosted origin (${base || "unset"}). Set NEXT_PUBLIC_API_BASE_URL on Netlify or configure it in Settings.`
+        "ReelFactory cloud service is currently unavailable. Please try again shortly."
       );
     }
     const errMsg =
       lastError instanceof Error && lastError.name === "AbortError"
-        ? "Backend request timed out (free-tier container may still be waking up — retry in a few seconds)"
-        : lastError instanceof Error
-          ? `${lastError.message} (Backend: ${base || "same-origin"})`
-          : `Cannot reach backend API at ${base || "same-origin"}.`;
+        ? "ReelFactory cloud server is waking up or busy right now. Please wait a few seconds and try again."
+        : "Unable to reach ReelFactory cloud service right now. Please check your internet connection or try again in a few seconds.";
     throw new Error(errMsg);
   }
   const contentType = res.headers.get("content-type") || "";
@@ -454,14 +422,14 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
       } catch {
         // ignore parse failure
       }
-    } else if (res.status === 404 && typeof window !== "undefined" && window.location.hostname.endsWith(".netlify.app") && !base) {
-      detail = "Cloud backend URL is not configured (NEXT_PUBLIC_API_BASE_URL is unset on Netlify). Configure it on Netlify or in Settings.";
+    } else if (res.status >= 500 || (res.status === 404 && !base)) {
+      detail = "ReelFactory backend service is temporarily unavailable. Please retry in a few seconds.";
     }
     throw new Error(detail);
   }
   if (!contentType.includes("application/json")) {
     throw new Error(
-      `Unexpected non-JSON response (${res.status}) from ${base || "same-origin"}. Verify your HTTPS backend API URL.`
+      "Unexpected response from ReelFactory cloud service. Please refresh and try again."
     );
   }
   return res.json() as Promise<T>;

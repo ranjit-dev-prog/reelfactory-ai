@@ -210,7 +210,7 @@ export default function LoginPage() {
 
           <div className="mt-5 flex items-center justify-between border-t border-panelBorder pt-4 text-xs text-slate-400">
             <Link href="/settings" className="hover:text-sky-400">
-              API &amp; Engine Settings
+              Account Settings
             </Link>
             <Link href="/dashboard" className="hover:text-sky-400">
               Open Dashboard
