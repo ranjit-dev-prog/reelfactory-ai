@@ -7,7 +7,7 @@ import re
 import shutil
 import uuid
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 
 from app.config import get_settings
 from app.database import db_session, safe_json_loads, utc_now_iso
@@ -44,10 +44,15 @@ def _authorize_project(project_id: str, request: Request) -> None:
 
 
 @router.get("", response_model=list[ProjectOut])
-def get_all_projects(request: Request, status: str | None = None) -> list[ProjectOut]:
+def get_all_projects(
+    request: Request,
+    status: str | None = None,
+    limit: int = Query(default=200, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> list[ProjectOut]:
     user = get_request_user(request)
     owner = user["id"] if (user and user.get("role") != "admin") else None
-    return list_projects_out(status_filter=status, owner_user_id=owner)
+    return list_projects_out(status_filter=status, owner_user_id=owner, limit=limit, offset=offset)
 
 
 @router.post("", response_model=ProjectOut)

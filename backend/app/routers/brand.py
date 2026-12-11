@@ -5,12 +5,13 @@ from __future__ import annotations
 from io import BytesIO
 from pathlib import Path
 
-from fastapi import APIRouter, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from PIL import Image
 
 from app.config import get_settings
 from app.database import db_session, utc_now_iso
 from app.models import BrandSettingsModel
+from app.security import require_admin_when_user_auth_enabled, write_audit_log
 from app.services.project_repo import get_brand_settings
 from app.services.storage_service import storage_manager
 
@@ -22,8 +23,12 @@ def read_brand_settings() -> BrandSettingsModel:
     return get_brand_settings()
 
 
-@router.put("", response_model=BrandSettingsModel)
-def update_brand_settings(payload: BrandSettingsModel) -> BrandSettingsModel:
+@router.put(
+    "",
+    response_model=BrandSettingsModel,
+    dependencies=[Depends(require_admin_when_user_auth_enabled)],
+)
+def update_brand_settings(payload: BrandSettingsModel, request: Request) -> BrandSettingsModel:
     now = utc_now_iso()
     with db_session() as conn:
         conn.execute(
@@ -51,11 +56,16 @@ def update_brand_settings(payload: BrandSettingsModel) -> BrandSettingsModel:
                 now,
             ),
         )
+    write_audit_log("brand.update", "brand_settings:1", f"brand={payload.brand_name.strip()}", request=request)
     return get_brand_settings()
 
 
-@router.post("/logo", response_model=BrandSettingsModel)
-async def upload_brand_logo(file: UploadFile = File(...)) -> BrandSettingsModel:
+@router.post(
+    "/logo",
+    response_model=BrandSettingsModel,
+    dependencies=[Depends(require_admin_when_user_auth_enabled)],
+)
+async def upload_brand_logo(request: Request, file: UploadFile = File(...)) -> BrandSettingsModel:
     settings = get_settings()
     max_bytes = settings.max_upload_mb * 1024 * 1024
     raw = await file.read()
@@ -87,4 +97,5 @@ async def upload_brand_logo(file: UploadFile = File(...)) -> BrandSettingsModel:
             "UPDATE brand_settings SET logo_path = ?, updated_at = ? WHERE id = 1",
             (str(logo_dest), utc_now_iso()),
         )
+    write_audit_log("brand.logo_upload", "brand_settings:1", logo_dest.name, request=request)
     return get_brand_settings()

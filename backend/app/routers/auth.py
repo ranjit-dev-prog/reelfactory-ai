@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hmac
 import logging
 import smtplib
 import uuid
@@ -32,6 +33,7 @@ from app.security import (
     create_password_reset_token,
     create_user_session,
     enforce_ai_rate_limit,
+    enforce_auth_rate_limit,
     extract_auth_token,
     hash_password,
     require_admin_user,
@@ -53,7 +55,7 @@ def auth_status(request: Request) -> dict[str, object]:
     settings = get_settings()
     token = extract_auth_token(request)
     user = resolve_session_user(token) if token else None
-    static_ok = bool(settings.api_auth_token and token == settings.api_auth_token)
+    static_ok = bool(settings.api_auth_token and token and hmac.compare_digest(token, settings.api_auth_token))
     return {
         "auth_required": bool(settings.api_auth_token or settings.require_user_auth),
         "user_auth_enabled": True,
@@ -66,7 +68,11 @@ def auth_status(request: Request) -> dict[str, object]:
     }
 
 
-@router.post("/register", response_model=AuthResponse)
+@router.post(
+    "/register",
+    response_model=AuthResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 def register_user(req: AuthRegisterRequest, request: Request) -> AuthResponse:
     email = req.email.strip().lower()
     if "@" not in email or "." not in email.split("@")[-1]:
@@ -108,7 +114,11 @@ def register_user(req: AuthRegisterRequest, request: Request) -> AuthResponse:
     return AuthResponse(access_token=token, user=UserOut(**user_dict))
 
 
-@router.post("/login", response_model=AuthResponse)
+@router.post(
+    "/login",
+    response_model=AuthResponse,
+    dependencies=[Depends(enforce_auth_rate_limit)],
+)
 def login_user(req: AuthLoginRequest, request: Request) -> AuthResponse:
     email = req.email.strip().lower()
     with db_session() as conn:

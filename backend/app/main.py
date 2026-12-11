@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import hmac
 import inspect
 import logging
 import os
+import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -28,26 +30,61 @@ from app.routers import (
     system,
     topics,
 )
-from app.security import require_api_auth
+from app.security import extract_auth_token, require_api_auth, resolve_session_user
+from app.services.job_manager import recover_stale_jobs
 from app.services.project_repo import cleanup_old_temp_files
 from app.services.storage_service import storage_manager
 from app.services.task_queue import queue_backend_name
+
+
+_SECRET_PATTERNS = (
+    (re.compile(r"(Bearer\s+)[A-Za-z0-9._\-]{8,}", re.IGNORECASE), r"\1***"),
+    (re.compile(r"(postgres(?:ql)?://[^:\s/]+:)[^@\s]+(@)", re.IGNORECASE), r"\1***\2"),
+    (re.compile(r"\bAIza[0-9A-Za-z_\-]{16,}\b"), "AIza***"),
+    (re.compile(r"\bsk-[A-Za-z0-9_\-]{16,}\b"), "sk-***"),
+)
+
+
+class _LogHygieneFilter(logging.Filter):
+    """Redact credentials in logs and suppress noisy Windows Proactor reset traces."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        if (
+            os.name == "nt"
+            and record.name == "asyncio"
+            and "_ProactorBasePipeTransport._call_connection_lost" in record.getMessage()
+        ):
+            return False
+        msg = record.getMessage()
+        scrubbed = msg
+        for pattern, replacement in _SECRET_PATTERNS:
+            scrubbed = pattern.sub(replacement, scrubbed)
+        if scrubbed != msg:
+            record.msg = scrubbed
+            record.args = ()
+        return True
 
 
 def _configure_logging() -> None:
     settings = get_settings()
     settings.ensure_directories()
     level = getattr(logging, settings.log_level, logging.INFO)
+    hygiene_filter = _LogHygieneFilter()
     handlers: list[logging.Handler] = [logging.StreamHandler()]
     if not settings.is_production:
         log_file = settings.logs_dir / "reelfactory.log"
         handlers.append(logging.FileHandler(log_file, encoding="utf-8"))
+    for h in handlers:
+        h.addFilter(hygiene_filter)
     logging.basicConfig(
         level=level,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         handlers=handlers,
         force=True,
     )
+    logging.getLogger("httpx").setLevel(logging.WARNING)
+    logging.getLogger("httpcore").setLevel(logging.WARNING)
+    logging.getLogger("watchfiles").setLevel(logging.WARNING)
 
 
 @asynccontextmanager
@@ -58,6 +95,9 @@ async def lifespan(_: FastAPI):
     if s.is_production:
         s.validate_environment(strict=True)
     init_db()
+    recovered = recover_stale_jobs()
+    if recovered:
+        logging.getLogger("reelfactory.startup").warning("Marked %s interrupted job(s) failed after restart.", recovered)
     cleanup_old_temp_files()
     yield
 
@@ -97,13 +137,12 @@ async def protect_static_when_auth_enabled(request: Request, call_next):
         if s.require_user_auth or s.api_auth_token:
             from app.security import verify_signed_media_token
 
-            auth_header = request.headers.get("Authorization", "")
-            api_key = request.headers.get("X-API-Key", "")
+            token = extract_auth_token(request)
             sig = request.query_params.get("sig", "")
             key = f"outputs/{path[len('/outputs/'):]}" if path.startswith("/outputs/") else path[len("/storage/"):]
-            has_bearer = auth_header.lower().startswith("bearer ") and len(auth_header) > 10
-            has_key = bool(s.api_auth_token and api_key == s.api_auth_token)
-            if not (has_bearer or has_key or (sig and verify_signed_media_token(key, sig))):
+            has_key = bool(s.api_auth_token and token and hmac.compare_digest(token, s.api_auth_token))
+            has_session = bool(s.require_user_auth and token and resolve_session_user(token) is not None)
+            if not (has_key or has_session or (sig and verify_signed_media_token(key, sig))):
                 return JSONResponse(status_code=401, content={"detail": "Authentication required for media access."})
     return await call_next(request)
 
@@ -113,7 +152,9 @@ raw_cors = [
     for origin in settings.frontend_origin.split(",")
     if origin.strip()
 ]
-allow_wildcard_cors = "*" in raw_cors or os.getenv("ALLOW_ALL_CORS", "true").lower() in {"1", "true", "yes"}
+env_allow_all = os.getenv("ALLOW_ALL_CORS")
+default_allow_all = "false" if settings.is_production else "true"
+allow_wildcard_cors = "*" in raw_cors or (env_allow_all if env_allow_all is not None else default_allow_all).lower() in {"1", "true", "yes"}
 
 if allow_wildcard_cors:
     cors_kwargs: dict[str, object] = {
@@ -146,6 +187,14 @@ if "allow_private_network" in inspect.signature(CORSMiddleware.__init__).paramet
     cors_kwargs["allow_private_network"] = True
 
 app.add_middleware(CORSMiddleware, **cors_kwargs)
+
+
+@app.exception_handler(Exception)
+async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONResponse:
+    logging.getLogger("reelfactory.api").exception(
+        "Unhandled server exception on %s %s", request.method, request.url.path, exc_info=exc
+    )
+    return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
 auth_deps = [Depends(require_api_auth)]
 

@@ -9,8 +9,6 @@ import subprocess
 from pathlib import Path
 from typing import Any, Optional
 
-import numpy as np
-
 from app.config import get_settings, resolve_ffmpeg_executable
 
 logger = logging.getLogger("reelfactory.subtitles")
@@ -101,8 +99,10 @@ def _build_proportional_word_timings(text: str, total_duration: float) -> list[d
     return timings
 
 
-def _decode_audio_ffmpeg_float32(audio_path: Path, ffmpeg_path: Optional[str] = None) -> np.ndarray:
+def _decode_audio_ffmpeg_float32(audio_path: Path, ffmpeg_path: Optional[str] = None) -> Any:
     """Decode audio to 16kHz mono float32 PCM via FFmpeg, bypassing PyAV open() kwarg mismatches."""
+    import numpy as np
+
     ffmpeg_exe = resolve_ffmpeg_executable(ffmpeg_path)
     proc = subprocess.run(
         [

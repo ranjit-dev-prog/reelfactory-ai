@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, Uplo
 
 from app.config import get_settings
 from app.database import db_session, utc_now_iso
-from app.models import ClipAutoArrangeRequest, MediaClipOut, TimelineClipSegment
+from app.models import ClipAutoArrangeRequest, MediaClipOut
 from app.security import (
     enforce_ai_rate_limit,
     get_request_user,
@@ -146,12 +146,17 @@ async def upload_media_clip(
 
 @router.post("/auto-arrange", dependencies=[Depends(enforce_ai_rate_limit)])
 async def auto_arrange_selected_clips(req: ClipAutoArrangeRequest, request: Request) -> dict[str, object]:
-    with db_session() as conn:
-        rows = [
-            dict(r)
-            for cid in req.clip_ids
-            if (r := conn.execute("SELECT * FROM media_clips WHERE id = ?", (cid,)).fetchone()) is not None
-        ]
+    ordered_ids = [cid for cid in req.clip_ids if cid]
+    rows: list[dict[str, object]] = []
+    if ordered_ids:
+        placeholders = ", ".join("?" for _ in ordered_ids)
+        with db_session() as conn:
+            fetched = conn.execute(
+                f"SELECT * FROM media_clips WHERE id IN ({placeholders})",
+                tuple(ordered_ids),
+            ).fetchall()
+        by_id = {str(r["id"]): dict(r) for r in fetched}
+        rows = [by_id[cid] for cid in ordered_ids if cid in by_id]
     for r in rows:
         require_resource_access(request, r.get("user_id"))
     if not rows:

@@ -279,3 +279,83 @@ def test_signed_media_urls_and_production_env_validation(
     get_settings.cache_clear()
     with pytest.raises(RuntimeError, match="INTERNAL_TASK_SECRET"):
         get_settings().validate_environment(strict=True)
+
+
+def test_admin_rbac_static_bearer_bypass_fix_batch_projects_and_auth_rate_limit(
+    isolated_client: TestClient,
+):
+    from app.security import create_signed_media_token
+
+    # Register first user (admin) and second user (creator)
+    admin = isolated_client.post(
+        "/api/auth/register",
+        json={"email": "opsadmin@example.com", "name": "Ops Admin", "password": "strongPassword123"},
+    ).json()
+    creator = isolated_client.post(
+        "/api/auth/register",
+        json={"email": "regular@example.com", "name": "Creator", "password": "strongPassword123"},
+    ).json()
+
+    admin_hdr = {"Authorization": f"Bearer {admin['access_token']}"}
+    creator_hdr = {"Authorization": f"Bearer {creator['access_token']}"}
+
+    # 1. Verify /storage/* rejects forged Bearer tokens and allows valid session tokens & ?sig=
+    uploads = get_settings().uploads_dir
+    uploads.mkdir(parents=True, exist_ok=True)
+    (uploads / "static-check.png").write_bytes(b"static-ok")
+
+    assert isolated_client.get("/storage/uploads/static-check.png").status_code == 401
+    assert (
+        isolated_client.get(
+            "/storage/uploads/static-check.png",
+            headers={"Authorization": "Bearer forged-fake-bearer-token-123456"},
+        ).status_code
+        == 401
+    )
+    assert (
+        isolated_client.get("/storage/uploads/static-check.png", headers=creator_hdr).status_code
+        == 200
+    )
+    sig = create_signed_media_token("uploads/static-check.png", ttl_seconds=60)
+    assert isolated_client.get(f"/storage/uploads/static-check.png?sig={sig}").status_code == 200
+
+    # 2. Verify global brand settings & system ops enforce admin role when user auth is enabled
+    brand_payload = isolated_client.get("/api/brand", headers=creator_hdr).json()
+    assert (
+        isolated_client.put("/api/brand", headers=creator_hdr, json=brand_payload).status_code == 403
+    )
+    assert isolated_client.post("/api/system/cleanup", headers=creator_hdr).status_code == 403
+    assert isolated_client.post("/api/system/backup", headers=creator_hdr).status_code == 403
+
+    assert isolated_client.put("/api/brand", headers=admin_hdr, json=brand_payload).status_code == 200
+    assert isolated_client.post("/api/system/cleanup", headers=admin_hdr).status_code == 200
+    assert isolated_client.post("/api/system/backup", headers=admin_hdr).status_code == 200
+
+    # 3. Verify batched list_projects_out preserves nested data & pagination
+    for idx in range(3):
+        p = isolated_client.post(
+            "/api/projects",
+            headers=creator_hdr,
+            json={"title": f"Batch Test {idx}"},
+        )
+        assert p.status_code == 200
+
+    page1 = isolated_client.get("/api/projects?limit=2&offset=0", headers=creator_hdr)
+    page2 = isolated_client.get("/api/projects?limit=2&offset=2", headers=creator_hdr)
+    assert page1.status_code == 200 and len(page1.json()) == 2
+    assert page2.status_code == 200 and len(page2.json()) == 1
+
+    # 4. Verify brute-force auth rate limit via proxy header on isolated IP
+    limited = False
+    for attempt in range(30):
+        res = isolated_client.post(
+            "/api/auth/login",
+            headers={"X-Forwarded-For": "203.0.113.42"},
+            json={"email": "regular@example.com", "password": "wrongPassword999"},
+        )
+        if res.status_code == 429:
+            limited = True
+            assert "retry-after" in {k.lower() for k in res.headers.keys()}
+            break
+        assert res.status_code == 401
+    assert limited is True

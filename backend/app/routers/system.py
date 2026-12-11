@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, Request
 
 from app.config import (
     get_settings,
@@ -13,6 +13,7 @@ from app.config import (
 )
 from app.database import backup_database, check_db_health, db_backend_name
 from app.models import FreeTierNotice, OllamaHealthResponse, SystemStatusResponse
+from app.security import require_admin_when_user_auth_enabled, write_audit_log
 from app.services.ai_provider import probe_ollama_detailed
 from app.services.project_repo import cleanup_old_temp_files
 from app.services.storage_service import storage_manager
@@ -138,14 +139,16 @@ async def get_system_status() -> SystemStatusResponse:
     )
 
 
-@router.post("/cleanup")
-def run_temp_cleanup() -> dict[str, int]:
+@router.post("/cleanup", dependencies=[Depends(require_admin_when_user_auth_enabled)])
+def run_temp_cleanup(request: Request) -> dict[str, int]:
     removed = cleanup_old_temp_files()
+    write_audit_log("system.cleanup", "temp", f"removed={removed}", request=request)
     return {"removed_temp_items": removed}
 
 
-@router.post("/backup")
-def run_database_backup() -> dict[str, str]:
+@router.post("/backup", dependencies=[Depends(require_admin_when_user_auth_enabled)])
+def run_database_backup(request: Request) -> dict[str, str]:
     backup_path = backup_database()
     storage_manager.upload_local_path(backup_path)
+    write_audit_log("system.backup", "database", backup_path, request=request)
     return {"status": "ok", "backup_path": backup_path}

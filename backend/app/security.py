@@ -60,12 +60,19 @@ class SlidingWindowRateLimiter:
         self._buckets: dict[str, deque[float]] = defaultdict(deque)
         self._lock = threading.Lock()
 
+    def _prune_locked(self, cutoff: float) -> None:
+        stale = [k for k, bucket in self._buckets.items() if not bucket or bucket[-1] <= cutoff]
+        for k in stale:
+            del self._buckets[k]
+
     def check(self, key: str, max_requests: int, window_seconds: int = 60) -> None:
         if max_requests <= 0:
             return
         now = time.monotonic()
         cutoff = now - window_seconds
         with self._lock:
+            if len(self._buckets) > 512:
+                self._prune_locked(cutoff)
             q = self._buckets[key]
             while q and q[0] <= cutoff:
                 q.popleft()
@@ -80,6 +87,22 @@ class SlidingWindowRateLimiter:
 
 
 AI_RATE_LIMITER = SlidingWindowRateLimiter()
+AUTH_RATE_LIMITER = SlidingWindowRateLimiter()
+
+
+def get_client_ip(request: Optional[Request]) -> str:
+    """Resolve client IP safely behind Cloudflare/Cloud Run/Render proxies."""
+    if request is None:
+        return ""
+    forwarded_for = request.headers.get("X-Forwarded-For", "")
+    if forwarded_for:
+        first_hop = forwarded_for.split(",")[0].strip()
+        if first_hop:
+            return first_hop[:64]
+    real_ip = request.headers.get("X-Real-IP", "").strip()
+    if real_ip:
+        return real_ip[:64]
+    return request.client.host if request.client else ""
 
 
 def hash_password(password: str, salt_hex: Optional[str] = None) -> str:
@@ -256,7 +279,7 @@ def write_audit_log(
     user: Optional[dict[str, Any]] = None,
 ) -> None:
     resolved_user = user or (get_request_user(request) if request else None)
-    ip = request.client.host if request and request.client else ""
+    ip = get_client_ip(request)
     try:
         with db_session() as conn:
             conn.execute(
@@ -308,9 +331,30 @@ def require_api_auth(request: Request) -> None:
         )
 
 
+def require_admin_when_user_auth_enabled(request: Request) -> Optional[dict[str, Any]]:
+    """Enforce admin role for global configuration and ops when user auth is enabled."""
+    settings = get_settings()
+    if not settings.require_user_auth:
+        return None
+    provided = extract_auth_token(request)
+    if settings.api_auth_token and provided and hmac.compare_digest(provided, settings.api_auth_token):
+        return {"id": "api-token", "email": "service@reelfactory.local", "role": "admin"}
+    return require_admin_user(request)
+
+
+def enforce_auth_rate_limit(request: Request) -> None:
+    """Protect login and registration endpoints against brute-force abuse."""
+    client_host = get_client_ip(request) or "unknown"
+    AUTH_RATE_LIMITER.check(
+        key=f"auth:{client_host}:{request.url.path}",
+        max_requests=25,
+        window_seconds=60,
+    )
+
+
 def enforce_ai_rate_limit(request: Request) -> None:
     settings = get_settings()
-    client_host = request.client.host if request.client else "unknown"
+    client_host = get_client_ip(request) or "unknown"
     AI_RATE_LIMITER.check(
         key=f"ai:{client_host}",
         max_requests=settings.ai_rate_limit_per_minute,

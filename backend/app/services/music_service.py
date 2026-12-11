@@ -7,8 +7,6 @@ import wave
 from pathlib import Path
 from typing import Any
 
-import numpy as np
-
 from app.config import get_settings, resolve_ffmpeg_executable
 from app.services.storage_service import storage_manager
 
@@ -80,6 +78,8 @@ def ensure_builtin_music_track(track_id: str, duration_sec: float = 55.0) -> Pat
     if target_mp3.exists() and target_mp3.stat().st_size > 2000:
         return target_mp3
 
+    import numpy as np
+
     sample_rate = 44100
     n_samples = int(sample_rate * duration_sec)
     t = np.linspace(0.0, duration_sec, n_samples, endpoint=False)
@@ -129,6 +129,8 @@ def ensure_transition_whoosh_sfx() -> Path:
     sfx_path = settings.music_dir / "sfx_whoosh.mp3"
     if sfx_path.exists() and sfx_path.stat().st_size > 500:
         return sfx_path
+
+    import numpy as np
 
     sample_rate = 44100
     duration = 0.42

@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import shutil
 import time
-from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 from app.config import get_settings
 from app.database import db_session, safe_json_loads
@@ -57,11 +56,8 @@ def get_brand_settings() -> BrandSettingsModel:
     )
 
 
-def _row_to_project_out(conn, row) -> ProjectOut:
+def _build_project_out(row: Any, scene_rows: list[Any], job_row: Any) -> ProjectOut:
     pid = row["id"]
-    scene_rows = conn.execute(
-        "SELECT * FROM scenes WHERE project_id = ? ORDER BY scene_index ASC", (pid,)
-    ).fetchall()
     scenes = [
         SceneOut(
             id=s["id"],
@@ -82,9 +78,6 @@ def _row_to_project_out(conn, row) -> ProjectOut:
         for s in scene_rows
     ]
 
-    job_row = conn.execute(
-        "SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 1", (pid,)
-    ).fetchone()
     latest_job = (
         JobOut(
             id=job_row["id"],
@@ -149,12 +142,22 @@ def get_project_out(project_id: str) -> Optional[ProjectOut]:
         row = conn.execute("SELECT * FROM projects WHERE id = ?", (project_id,)).fetchone()
         if not row:
             return None
-        return _row_to_project_out(conn, row)
+        scene_rows = conn.execute(
+            "SELECT * FROM scenes WHERE project_id = ? ORDER BY scene_index ASC",
+            (project_id,),
+        ).fetchall()
+        job_row = conn.execute(
+            "SELECT * FROM jobs WHERE project_id = ? ORDER BY created_at DESC LIMIT 1",
+            (project_id,),
+        ).fetchone()
+        return _build_project_out(row, scene_rows, job_row)
 
 
 def list_projects_out(
     status_filter: Optional[str] = None,
     owner_user_id: Optional[str] = None,
+    limit: Optional[int] = None,
+    offset: int = 0,
 ) -> list[ProjectOut]:
     with db_session() as conn:
         clauses: list[str] = []
@@ -166,11 +169,46 @@ def list_projects_out(
             clauses.append("user_id = ?")
             params.append(owner_user_id)
         where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
+        limit_sql = ""
+        if limit is not None:
+            limit_sql = " LIMIT ? OFFSET ?"
+            params.extend([int(limit), max(0, int(offset))])
         rows = conn.execute(
-            f"SELECT * FROM projects {where_sql}ORDER BY updated_at DESC",
+            f"SELECT * FROM projects {where_sql}ORDER BY updated_at DESC{limit_sql}",
             tuple(params),
         ).fetchall()
-        return [_row_to_project_out(conn, row) for row in rows]
+        if not rows:
+            return []
+
+        project_ids = [r["id"] for r in rows]
+        placeholders = ", ".join("?" for _ in project_ids)
+        all_scenes = conn.execute(
+            f"SELECT * FROM scenes WHERE project_id IN ({placeholders}) ORDER BY scene_index ASC",
+            tuple(project_ids),
+        ).fetchall()
+        all_jobs = conn.execute(
+            f"SELECT * FROM jobs WHERE project_id IN ({placeholders}) ORDER BY created_at DESC",
+            tuple(project_ids),
+        ).fetchall()
+
+        scenes_by_pid: dict[str, list[Any]] = {}
+        for s in all_scenes:
+            scenes_by_pid.setdefault(str(s["project_id"]), []).append(s)
+
+        latest_job_by_pid: dict[str, Any] = {}
+        for j in all_jobs:
+            pid_key = str(j["project_id"])
+            if pid_key not in latest_job_by_pid:
+                latest_job_by_pid[pid_key] = j
+
+        return [
+            _build_project_out(
+                row,
+                scenes_by_pid.get(str(row["id"]), []),
+                latest_job_by_pid.get(str(row["id"])),
+            )
+            for row in rows
+        ]
 
 
 def cleanup_old_temp_files() -> int:

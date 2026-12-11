@@ -459,6 +459,22 @@ def _apply_migrations(conn: Any) -> None:
             (7, "add_jobs_metadata_json", now),
         )
 
+    if 8 not in applied:
+        conn.executescript(
+            """
+            CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+            CREATE INDEX IF NOT EXISTS idx_sessions_expires ON sessions(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_topics_user ON topics(user_id, created_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_timelines_user ON editor_timelines(user_id, updated_at DESC);
+            CREATE INDEX IF NOT EXISTS idx_reset_tokens_expires ON password_reset_tokens(expires_at);
+            CREATE INDEX IF NOT EXISTS idx_scheduled_user ON scheduled_posts(user_id, scheduled_date ASC);
+            """
+        )
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (8, "add_performance_indexes", now),
+        )
+
 
 def init_db() -> None:
     """Create tables, apply pending schema migrations, and seed default brand settings."""
@@ -466,7 +482,7 @@ def init_db() -> None:
         # Fast path on warm/migrated cloud PostgreSQL: skip redundant DDL when latest migration is applied
         try:
             row = conn.execute(
-                "SELECT 1 AS ok FROM schema_migrations WHERE version = 7"
+                "SELECT 1 AS ok FROM schema_migrations WHERE version = 8"
             ).fetchone()
             if row:
                 return

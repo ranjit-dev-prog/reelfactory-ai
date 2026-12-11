@@ -767,16 +767,6 @@ def create_retry_chatbot_job_record(
     return created, req_data, state, row["owner_user_id"]
 
 
-def enqueue_chatbot_pipeline_job(
-    req: ChatbotGenerateRequest,
-    user_id: Optional[str] = None,
-) -> ChatbotJobCreatedOut:
-    """Persist initial queued job + project row immediately and launch async worker thread."""
-    created, req_data = create_chatbot_pipeline_job_record(req, user_id=user_id)
-    dispatch_chatbot_job_worker(created.job_id, created.project_id, req_data)
-    return created
-
-
 def get_chatbot_job_status(job_id: str) -> tuple[Optional[ChatbotJobStatusOut], Optional[str]]:
     """Return structured chatbot job progress, stages, script, audio, clips, and video URLs + owner user_id."""
     with db_session() as conn:
