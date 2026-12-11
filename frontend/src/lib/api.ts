@@ -10,16 +10,43 @@ const API_TOKEN_STORAGE_KEY = "reelfactory_api_token";
 
 export const API_BASE = DEFAULT_API_BASE;
 
+function _isLocalOrInsecureOnHttps(url: string): boolean {
+  if (typeof window === "undefined") return false;
+  if (window.location.protocol !== "https:") return false;
+  const trimmed = url.trim().toLowerCase();
+  if (trimmed.startsWith("http://")) return true;
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname;
+    return (
+      host === "localhost" ||
+      host === "::1" ||
+      host === "[::1]" ||
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function getApiBase(): string {
   if (typeof window !== "undefined") {
     try {
       const saved = window.localStorage.getItem(API_BASE_STORAGE_KEY);
       if (saved && saved.trim()) {
-        return saved.trim().replace(/\/+$/, "");
+        const cleaned = saved.trim().replace(/\/+$/, "");
+        if (_isLocalOrInsecureOnHttps(cleaned)) {
+          window.localStorage.removeItem(API_BASE_STORAGE_KEY);
+        } else {
+          return cleaned;
+        }
       }
     } catch {
       // ignore storage errors
     }
+  }
+  if (_isLocalOrInsecureOnHttps(DEFAULT_API_BASE)) {
+    return "";
   }
   return DEFAULT_API_BASE;
 }
@@ -40,7 +67,7 @@ export function isRemoteOriginMissingApi(): boolean {
 export function setApiBase(url: string): void {
   if (typeof window === "undefined") return;
   const cleaned = url.trim().replace(/\/+$/, "");
-  if (cleaned) {
+  if (cleaned && !_isLocalOrInsecureOnHttps(cleaned)) {
     window.localStorage.setItem(API_BASE_STORAGE_KEY, cleaned);
   } else {
     window.localStorage.removeItem(API_BASE_STORAGE_KEY);
