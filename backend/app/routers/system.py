@@ -86,9 +86,9 @@ async def get_system_status() -> SystemStatusResponse:
         ),
         FreeTierNotice(
             service="faster-whisper (CPU int8 Subtitles)",
-            status="Installed" if whisper_ok else "Missing",
-            free_tier_limit="100% local & free; first run downloads ~75 MB tiny.en model. Falls back to TTS word timings.",
-            notes="Optimized for 8 GB RAM CPU-only laptops (no GPU needed).",
+            status="Enabled" if (whisper_ok and settings.enable_local_whisper) else "Using Edge TTS Word Timings",
+            free_tier_limit="100% free; skipped automatically in 512 MB cloud containers (`ENABLE_LOCAL_WHISPER=false`) to prevent OOM.",
+            notes="Always produces word-highlighted ASS & SRT subtitles via Edge TTS timing or CPU int8 fallback.",
         ),
         FreeTierNotice(
             service="Hugging Face Inference Images (Optional)",
@@ -119,7 +119,7 @@ async def get_system_status() -> SystemStatusResponse:
         hf_configured=bool(settings.hf_api_token),
         edge_tts_installed=edge_ok,
         offline_tts_available=sapi_ok,
-        faster_whisper_installed=whisper_ok,
+        faster_whisper_installed=whisper_ok and settings.enable_local_whisper,
         whisper_model=settings.whisper_model,
         free_tier_limitations=notices,
     )

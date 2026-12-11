@@ -193,8 +193,59 @@ def require_resource_access(request: Request, owner_user_id: Optional[str]) -> N
     user = get_request_user(request)
     if not user or user.get("role") == "admin":
         return
-    if owner_user_id and owner_user_id != user.get("id"):
+    if not owner_user_id or owner_user_id != user.get("id"):
         raise HTTPException(status_code=403, detail="You do not have permission to access this resource.")
+
+
+def create_password_reset_token(user_id: str, ttl_minutes: int = 15) -> tuple[str, str]:
+    """Create a 15-minute single-use password recovery token (stored SHA-256 hashed)."""
+    raw_token = f"rfr_{secrets.token_urlsafe(18)}"
+    token_digest = hash_session_token(raw_token)
+    now = utc_now_iso()
+    expires_at = (datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)).isoformat()
+    with db_session() as conn:
+        conn.execute(
+            "DELETE FROM password_reset_tokens WHERE user_id = ? OR expires_at < ?",
+            (user_id, now),
+        )
+        conn.execute(
+            """
+            INSERT INTO password_reset_tokens (token_hash, user_id, expires_at, created_at)
+            VALUES (?, ?, ?, ?)
+            """,
+            (token_digest, user_id, expires_at, now),
+        )
+    return raw_token, expires_at
+
+
+def consume_password_reset_token(email: str, raw_token: str) -> Optional[dict[str, Any]]:
+    """Validate and mark a password reset token as used inside one transaction."""
+    clean_email = email.strip().lower()
+    token_digest = hash_session_token(raw_token.strip())
+    now = utc_now_iso()
+    with db_session() as conn:
+        row = conn.execute(
+            """
+            SELECT u.id, u.email, u.name, u.role, u.created_at, t.expires_at, t.used_at
+            FROM password_reset_tokens t
+            JOIN users u ON u.id = t.user_id
+            WHERE t.token_hash = ? AND u.email = ?
+            """,
+            (token_digest, clean_email),
+        ).fetchone()
+        if not row or row["used_at"] is not None or row["expires_at"] < now:
+            return None
+        conn.execute(
+            "UPDATE password_reset_tokens SET used_at = ? WHERE token_hash = ?",
+            (now, token_digest),
+        )
+        return {
+            "id": row["id"],
+            "email": row["email"],
+            "name": row["name"],
+            "role": row["role"],
+            "created_at": row["created_at"],
+        }
 
 
 def write_audit_log(

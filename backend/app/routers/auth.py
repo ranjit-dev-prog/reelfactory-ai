@@ -2,23 +2,36 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
+import smtplib
 import uuid
+from email.message import EmailMessage
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.config import get_settings
 from app.database import db_session, utc_now_iso
 from app.models import (
+    AdminResetTokenOut,
+    AdminResetTokenRequest,
     AuditLogOut,
     AuthLoginRequest,
     AuthRegisterRequest,
     AuthResponse,
     ChangePasswordRequest,
+    ForgotPasswordRequest,
+    ForgotPasswordResponse,
+    ResetPasswordRequest,
     UserOut,
     UserRoleUpdateRequest,
 )
 from app.security import (
+    consume_password_reset_token,
+    create_password_reset_token,
     create_user_session,
+    enforce_ai_rate_limit,
     extract_auth_token,
     hash_password,
     require_admin_user,
@@ -29,6 +42,8 @@ from app.security import (
     verify_password,
     write_audit_log,
 )
+
+logger = logging.getLogger("reelfactory.auth")
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -144,6 +159,93 @@ def change_password(req: ChangePasswordRequest, request: Request) -> AuthRespons
     revoke_all_user_sessions(user["id"])
     new_token = create_user_session(user["id"])
     write_audit_log("auth.change_password", f"user:{user['id']}", "Rotated active sessions", request=request, user=user)
+    return AuthResponse(access_token=new_token, user=UserOut(**user))
+
+
+def _send_reset_email_sync(recipient: str, raw_token: str) -> bool:
+    settings = get_settings()
+    if not settings.smtp_host or not settings.smtp_user or not settings.smtp_password:
+        return False
+    base_url = settings.frontend_app_url.rstrip("/")
+    reset_link = f"{base_url}/forgot-password?email={quote(recipient)}&token={quote(raw_token)}"
+    msg = EmailMessage()
+    msg["Subject"] = "ReelFactory AI — Password Reset Verification"
+    msg["From"] = settings.smtp_from or settings.smtp_user
+    msg["To"] = recipient
+    msg.set_content(
+        "Use the single-use verification code below (valid for 15 minutes) to reset your ReelFactory AI password:\n\n"
+        f"Verification Code: {raw_token}\n\n"
+        f"Reset Link: {reset_link}\n\n"
+        "If you did not request this, you can safely ignore this message."
+    )
+    try:
+        with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=12) as server:
+            server.starttls()
+            server.login(settings.smtp_user, settings.smtp_password)
+            server.send_message(msg)
+        return True
+    except Exception as exc:
+        logger.warning("SMTP password reset delivery failed: %s", exc)
+        return False
+
+
+@router.post(
+    "/forgot-password",
+    response_model=ForgotPasswordResponse,
+    dependencies=[Depends(enforce_ai_rate_limit)],
+)
+async def forgot_password(req: ForgotPasswordRequest, request: Request) -> ForgotPasswordResponse:
+    email = req.email.strip().lower()
+    with db_session() as conn:
+        row = conn.execute("SELECT id, email FROM users WHERE email = ?", (email,)).fetchone()
+    email_sent = False
+    if row:
+        raw_token, _ = create_password_reset_token(row["id"])
+        email_sent = await asyncio.to_thread(_send_reset_email_sync, row["email"], raw_token)
+        write_audit_log("auth.forgot_password", f"user:{row['id']}", f"email_sent={email_sent}", request=request)
+    if email_sent:
+        return ForgotPasswordResponse(
+            message="If an account matches this email, password reset instructions have been sent.",
+            email_sent=True,
+        )
+    return ForgotPasswordResponse(
+        message="If an account matches this email and SMTP is not configured on the server, ask your workspace Administrator for a 15-minute recovery token.",
+        email_sent=False,
+    )
+
+
+@router.post("/admin/reset-token", response_model=AdminResetTokenOut)
+def admin_issue_reset_token(
+    req: AdminResetTokenRequest,
+    request: Request,
+    admin: dict = Depends(require_admin_user),
+) -> AdminResetTokenOut:
+    with db_session() as conn:
+        target = conn.execute("SELECT id, email FROM users WHERE id = ?", (req.user_id,)).fetchone()
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found.")
+    raw_token, expires_at = create_password_reset_token(target["id"])
+    write_audit_log("admin.issue_reset_token", f"user:{target['id']}", "Issued 15m recovery token", request=request, user=admin)
+    return AdminResetTokenOut(email=target["email"], reset_token=raw_token, expires_at=expires_at)
+
+
+@router.post(
+    "/reset-password",
+    response_model=AuthResponse,
+    dependencies=[Depends(enforce_ai_rate_limit)],
+)
+def reset_password(req: ResetPasswordRequest, request: Request) -> AuthResponse:
+    user = consume_password_reset_token(req.email, req.reset_token)
+    if not user:
+        raise HTTPException(status_code=400, detail="Reset token is invalid or expired.")
+    with db_session() as conn:
+        conn.execute(
+            "UPDATE users SET password_hash = ? WHERE id = ?",
+            (hash_password(req.new_password), user["id"]),
+        )
+    revoke_all_user_sessions(user["id"])
+    new_token = create_user_session(user["id"])
+    write_audit_log("auth.reset_password", f"user:{user['id']}", "Password reset completed", request=request, user=user)
     return AuthResponse(access_token=new_token, user=UserOut(**user))
 
 

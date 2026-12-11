@@ -160,9 +160,13 @@ def _get_pg_pool() -> Any:
                 ) from exc
             _PG_POOL = ConnectionPool(
                 conninfo=url,
-                min_size=1,
-                max_size=10,
-                kwargs={"row_factory": dict_row, "prepare_threshold": None},
+                min_size=0,
+                max_size=5,
+                kwargs={
+                    "row_factory": dict_row,
+                    "prepare_threshold": None,
+                    "connect_timeout": 5,
+                },
             )
             _PG_POOL_URL = url
         return _PG_POOL
@@ -423,10 +427,40 @@ def _apply_migrations(conn: Any) -> None:
             (5, "add_rbac_ownership_audit_logs_and_calendar", now),
         )
 
+    if 6 not in applied:
+        conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS password_reset_tokens (
+                token_hash TEXT PRIMARY KEY,
+                user_id TEXT NOT NULL,
+                expires_at TEXT NOT NULL,
+                used_at TEXT,
+                created_at TEXT NOT NULL,
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            );
+
+            CREATE INDEX IF NOT EXISTS idx_reset_tokens_user ON password_reset_tokens(user_id);
+            """
+        )
+        conn.execute(
+            "INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+            (6, "add_password_reset_tokens", now),
+        )
+
 
 def init_db() -> None:
     """Create tables, apply pending schema migrations, and seed default brand settings."""
     with db_session() as conn:
+        # Fast path on warm/migrated cloud PostgreSQL: skip redundant DDL when latest migration is applied
+        try:
+            row = conn.execute(
+                "SELECT 1 AS ok FROM schema_migrations WHERE version = 6"
+            ).fetchone()
+            if row:
+                return
+        except Exception:
+            conn.rollback()
+
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS brand_settings (

@@ -158,13 +158,12 @@ export default function LoginPage() {
               <div className="mb-1.5 flex items-center justify-between">
                 <label className="text-xs font-medium text-slate-300">Password</label>
                 {mode === "login" && (
-                  <button
-                    type="button"
-                    onClick={() => setResetHintOpen((v) => !v)}
+                  <Link
+                    href="/forgot-password"
                     className="text-[11px] text-sky-400 hover:underline"
                   >
-                    Password help?
-                  </button>
+                    Forgot password?
+                  </Link>
                 )}
               </div>
               <div className="relative">

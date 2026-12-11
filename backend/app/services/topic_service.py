@@ -98,7 +98,12 @@ def get_existing_normalized_titles() -> set[str]:
         return {r["normalized_title"] for r in rows}
 
 
-def _save_topics(items: list[dict[str, Any]], category: str, engine: str) -> list[TopicOut]:
+def _save_topics(
+    items: list[dict[str, Any]],
+    category: str,
+    engine: str,
+    owner_user_id: Optional[str] = None,
+) -> list[TopicOut]:
     existing = get_existing_normalized_titles()
     saved: list[TopicOut] = []
     now = utc_now_iso()
@@ -127,11 +132,11 @@ def _save_topics(items: list[dict[str, Any]], category: str, engine: str) -> lis
             conn.execute(
                 """
                 INSERT INTO topics (
-                    id, title, normalized_title, hook, description, category,
+                    id, user_id, title, normalized_title, hook, description, category,
                     suggested_duration_sec, target_audience, source_engine, status, created_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?)
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'discovered', ?)
                 """,
-                (topic_id, title, norm, hook, description, category, duration, audience, engine, now),
+                (topic_id, owner_user_id, title, norm, hook, description, category, duration, audience, engine, now),
             )
             saved.append(
                 TopicOut(
@@ -230,6 +235,7 @@ async def generate_topics(
     count: int = 10,
     seed_keyword: Optional[str] = None,
     provider: str = "auto",
+    owner_user_id: Optional[str] = None,
 ) -> list[TopicOut]:
     if category not in TOPIC_CATEGORIES and not seed_keyword:
         category = "Artificial Intelligence"
@@ -298,7 +304,7 @@ Return a JSON object with key "topics" containing an array of objects, each with
                 errors.append(str(exc))
                 raise AIProviderError(" | ".join(errors)) from exc
 
-    saved = _save_topics(raw_topics, category, engine_used)
+    saved = _save_topics(raw_topics, category, engine_used, owner_user_id=owner_user_id)
     if not saved:
         raise AIProviderError("All returned topics were duplicates or empty. Try again with a fresh keyword.")
     return saved

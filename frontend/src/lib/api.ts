@@ -365,28 +365,57 @@ export const TOPIC_CATEGORIES = [
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const base = getApiBase();
   const token = getApiToken();
-  let res: Response;
-  try {
-    res = await fetch(`${base}/api${path}`, {
-      ...options,
-      headers: {
-        ...(options?.body instanceof FormData
-          ? {}
-          : { "Content-Type": "application/json" }),
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-        ...(options?.headers || {}),
-      },
-      cache: "no-store",
-    });
-  } catch (err) {
+  const method = (options?.method || "GET").toUpperCase();
+  const maxAttempts = method === "GET" ? 2 : 1;
+  let res: Response | null = null;
+  let lastError: unknown = null;
+
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timer =
+      typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 75000) : null;
+    try {
+      res = await fetch(`${base}/api${path}`, {
+        ...options,
+        headers: {
+          ...(options?.body instanceof FormData
+            ? {}
+            : { "Content-Type": "application/json" }),
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
+          ...(options?.headers || {}),
+        },
+        cache: "no-store",
+        signal: options?.signal || controller.signal,
+      });
+      if ((res.status === 502 || res.status === 503) && attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 2000));
+        continue;
+      }
+      break;
+    } catch (err) {
+      lastError = err;
+      if (attempt < maxAttempts) {
+        await new Promise((r) => setTimeout(r, 1500));
+        continue;
+      }
+    } finally {
+      if (timer !== null) window.clearTimeout(timer);
+    }
+  }
+
+  if (!res) {
     if (isRemoteOriginMissingApi()) {
       throw new Error(
-        `Cloud backend API URL is not configured for this hosted origin (${base || "unset"}). Set NEXT_PUBLIC_API_BASE_URL to your HTTPS Cloud Run backend URL on Netlify or configure it in Settings.`
+        `Cloud backend API URL is not configured for this hosted origin (${base || "unset"}). Set NEXT_PUBLIC_API_BASE_URL on Netlify or configure it in Settings.`
       );
     }
-    throw new Error(
-      err instanceof Error ? `${err.message} (Backend: ${base || "same-origin"})` : `Cannot reach backend API at ${base || "same-origin"}.`
-    );
+    const errMsg =
+      lastError instanceof Error && lastError.name === "AbortError"
+        ? "Backend request timed out (free-tier container may still be waking up — retry in a few seconds)"
+        : lastError instanceof Error
+          ? `${lastError.message} (Backend: ${base || "same-origin"})`
+          : `Cannot reach backend API at ${base || "same-origin"}.`;
+    throw new Error(errMsg);
   }
   const contentType = res.headers.get("content-type") || "";
   if (!res.ok) {
@@ -399,13 +428,13 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
         // ignore parse failure
       }
     } else if (res.status === 404 && typeof window !== "undefined" && window.location.hostname.endsWith(".netlify.app") && !base) {
-      detail = "Cloud backend URL is not configured (NEXT_PUBLIC_API_BASE_URL is unset on Netlify). Deploy the Cloud Run backend and set it on Netlify.";
+      detail = "Cloud backend URL is not configured (NEXT_PUBLIC_API_BASE_URL is unset on Netlify). Configure it on Netlify or in Settings.";
     }
     throw new Error(detail);
   }
   if (!contentType.includes("application/json")) {
     throw new Error(
-      `Unexpected non-JSON response (${res.status}) from ${base || "same-origin"}. Ensure your backend API URL points to FastAPI Cloud Run.`
+      `Unexpected non-JSON response (${res.status}) from ${base || "same-origin"}. Verify your HTTPS backend API URL.`
     );
   }
   return res.json() as Promise<T>;
@@ -645,6 +674,21 @@ export const api = {
   logout: () => request<{ logged_out: boolean }>("/auth/logout", { method: "POST" }),
   changePassword: (payload: { current_password: string; new_password: string }) =>
     request<AuthResponse>("/auth/change-password", { method: "POST", body: JSON.stringify(payload) }),
+  forgotPassword: (email: string) =>
+    request<{ message: string; email_sent: boolean }>("/auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({ email }),
+    }),
+  adminIssueResetToken: (userId: string) =>
+    request<{ email: string; reset_token: string; expires_at: string }>("/auth/admin/reset-token", {
+      method: "POST",
+      body: JSON.stringify({ user_id: userId }),
+    }),
+  resetPassword: (payload: { email: string; reset_token: string; new_password: string }) =>
+    request<AuthResponse>("/auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
   listUsersAdmin: () => request<AuthUser[]>("/auth/users"),
   updateUserRole: (userId: string, role: "creator" | "admin") =>
     request<AuthUser>(`/auth/users/${userId}/role`, {

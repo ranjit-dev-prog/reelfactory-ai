@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import json
 import logging
@@ -59,12 +60,20 @@ async def lifespan(_: FastAPI):
     s = get_settings()
     for warn in s.validate_environment(strict=s.is_production):
         logger.warning("Environment check: %s", warn)
-    init_db()
-    if not is_cloud_tasks_enabled():
-        stale_count = recover_stale_jobs()
-        if stale_count:
-            logger.warning("Marked %d interrupted render job(s) from prior run as failed.", stale_count)
-    cleanup_old_temp_files()
+
+    def _startup_sync() -> None:
+        init_db()
+        if not is_cloud_tasks_enabled():
+            stale_count = recover_stale_jobs()
+            if stale_count:
+                logger.warning("Marked %d interrupted render job(s) from prior run as failed.", stale_count)
+        cleanup_old_temp_files()
+
+    try:
+        await asyncio.wait_for(asyncio.to_thread(_startup_sync), timeout=20.0)
+    except Exception as exc:
+        # Log cleanly so port binding succeeds and /health reports degraded DB instead of blocking deploy
+        logger.error("Startup DB initialization warning: %s", exc)
     yield
 
 
@@ -104,8 +113,12 @@ async def enforce_request_size_limit(request: Request, call_next):
 
 
 @app.middleware("http")
-async def add_private_network_header(request: Request, call_next):
+async def add_security_and_pna_headers(request: Request, call_next):
     response = await call_next(request)
+    response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    response.headers.setdefault("X-Frame-Options", "DENY")
+    response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+    response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
     if request.headers.get("access-control-request-private-network") == "true":
         response.headers["Access-Control-Allow-Private-Network"] = "true"
     return response
@@ -180,6 +193,11 @@ def serve_media(file_path: str) -> FileResponse:
 @app.get("/")
 def root():
     return {"service": "ReelFactory AI API", "status": "ok", "health": "/health"}
+
+
+@app.get("/healthz")
+def liveness():
+    return {"status": "ok"}
 
 
 @app.get("/health")

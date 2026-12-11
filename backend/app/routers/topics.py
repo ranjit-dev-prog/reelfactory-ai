@@ -36,7 +36,7 @@ def list_topics(request: Request, category: str | None = None) -> list[TopicOut]
             clauses.append("category = ?")
             params.append(category)
         if owner:
-            clauses.append("(user_id = ? OR user_id IS NULL)")
+            clauses.append("user_id = ?")
             params.append(owner)
         where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
         rows = conn.execute(
@@ -61,13 +61,16 @@ def list_topics(request: Request, category: str | None = None) -> list[TopicOut]
 
 
 @router.post("/generate", response_model=list[TopicOut], dependencies=[Depends(enforce_ai_rate_limit)])
-async def discover_topics(req: TopicGenerateRequest) -> list[TopicOut]:
+async def discover_topics(req: TopicGenerateRequest, request: Request) -> list[TopicOut]:
+    user = get_request_user(request)
+    uid = user["id"] if user else None
     try:
         return await generate_topics(
             category=req.category,
             count=req.count,
             seed_keyword=req.seed_keyword,
             provider=req.provider,
+            owner_user_id=uid,
         )
     except AIProviderError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc

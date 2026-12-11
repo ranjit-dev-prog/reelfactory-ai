@@ -35,7 +35,7 @@ def list_scheduled_posts(request: Request) -> list[ScheduledPostOut]:
     with db_session() as conn:
         if user and user.get("role") != "admin":
             rows = conn.execute(
-                "SELECT * FROM scheduled_posts WHERE user_id = ? OR user_id IS NULL ORDER BY scheduled_date ASC, created_at DESC",
+                "SELECT * FROM scheduled_posts WHERE user_id = ? ORDER BY scheduled_date ASC, created_at DESC",
                 (user["id"],),
             ).fetchall()
         else:

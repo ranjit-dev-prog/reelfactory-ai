@@ -41,8 +41,8 @@ export default function LandingPage() {
     },
     {
       icon: Cpu,
-      title: "6. Cloud-Native Architecture",
-      desc: "Stateless FastAPI workers on Cloud Run, Cloud Tasks background queues, Cloud SQL PostgreSQL persistence, and GCS asset storage.",
+      title: "6. Cloud-Native ₹0/mo Architecture",
+      desc: "Netlify Next.js frontend, FastAPI + FFmpeg backend on Render, Supabase PostgreSQL persistence, and private Supabase Storage.",
     },
   ];
 

@@ -56,7 +56,7 @@ def list_clips(request: Request) -> list[MediaClipOut]:
     with db_session() as conn:
         if user and user.get("role") != "admin":
             rows = conn.execute(
-                "SELECT * FROM media_clips WHERE user_id = ? OR user_id IS NULL ORDER BY created_at DESC",
+                "SELECT * FROM media_clips WHERE user_id = ? ORDER BY created_at DESC",
                 (user["id"],),
             ).fetchall()
         else:

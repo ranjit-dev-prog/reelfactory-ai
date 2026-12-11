@@ -73,6 +73,15 @@ async def probe_ollama_detailed() -> dict[str, Any]:
     settings = get_settings()
     base = settings.ollama_base_url.rstrip("/")
     configured = settings.ollama_model
+    if settings.is_production and ("127.0.0.1" in base or "localhost" in base):
+        return {
+            "reachable": False,
+            "configured_model": configured,
+            "model_available": False,
+            "installed_models": [],
+            "version": None,
+            "error": "Localhost Ollama disabled in cloud production mode; using Gemini/Wikipedia or configure remote OLLAMA_BASE_URL.",
+        }
     headers = _ollama_headers()
     try:
         async with httpx.AsyncClient(timeout=3.0, headers=headers) as client:

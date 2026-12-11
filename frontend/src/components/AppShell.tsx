@@ -58,13 +58,19 @@ export function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
   const [showRemoteWarning, setShowRemoteWarning] = useState(false);
   const [user, setUser] = useState<AuthUser | null>(null);
+  const [authRequired, setAuthRequired] = useState(false);
+  const [authChecked, setAuthChecked] = useState(false);
 
   useEffect(() => {
     setShowRemoteWarning(isRemoteOriginMissingApi());
     api
       .getAuthStatus()
-      .then((res) => setUser(res.user || null))
-      .catch(() => setUser(null));
+      .then((res) => {
+        setUser(res.user || null);
+        setAuthRequired(Boolean(res.auth_required));
+      })
+      .catch(() => setUser(null))
+      .finally(() => setAuthChecked(true));
   }, [pathname]);
 
   const sidebarContent = (
@@ -108,6 +114,22 @@ export function AppShell({
               </Link>
             );
           })}
+          {user?.role === "admin" && (
+            <Link
+              href="/admin"
+              onClick={() => setMobileOpen(false)}
+              className={`flex min-h-[44px] items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                pathname === "/admin"
+                  ? "bg-sky-500/15 text-sky-400 border border-sky-500/30"
+                  : "text-slate-300 hover:bg-slate-800/60 hover:text-white border border-transparent"
+              }`}
+            >
+              <span className="flex items-center gap-2.5">
+                <UserCheck className="h-4 w-4 shrink-0 text-emerald-400" />
+                <span>Admin Console</span>
+              </span>
+            </Link>
+          )}
         </div>
       </div>
 
@@ -122,7 +144,7 @@ export function AppShell({
         <div className="rounded-lg bg-obsidian border border-panelBorder p-3 text-xs">
           <div className="font-medium text-white">Cloud Production Engine</div>
           <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-            FFmpeg multi-aspect studio, modular AI routing, and GCS/Cloud SQL persistence.
+            FFmpeg multi-aspect studio on Render + Supabase PostgreSQL &amp; Storage.
           </p>
         </div>
       </div>
@@ -199,6 +221,25 @@ export function AppShell({
         </header>
 
         <main className="flex-1 px-4 py-6 md:px-8">
+          {authChecked && authRequired && !user && pathname !== "/settings" && pathname !== "/login" && pathname !== "/forgot-password" && (
+            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 py-3 text-xs text-sky-100">
+              <div className="flex items-start gap-2.5">
+                <LogIn className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
+                <div>
+                  <div className="font-semibold">Workspace Sign-In Required</div>
+                  <p className="mt-0.5 opacity-85">
+                    This cloud workspace requires authentication to create videos, upload clips, and view saved projects.
+                  </p>
+                </div>
+              </div>
+              <Link
+                href="/login"
+                className="inline-flex min-h-[40px] items-center rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
+              >
+                Sign In / Register
+              </Link>
+            </div>
+          )}
           {showRemoteWarning && pathname !== "/settings" && (
             <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/40 bg-amber-500/10 px-4 py-3 text-xs text-amber-200">
               <div className="flex items-start gap-2.5">
@@ -206,7 +247,7 @@ export function AppShell({
                 <div>
                   <div className="font-semibold">Cloud Backend API Endpoint Needed</div>
                   <p className="mt-0.5 opacity-85">
-                    Configure `NEXT_PUBLIC_API_BASE_URL` on Netlify with your deployed Cloud Run HTTPS backend URL, or set an endpoint override in Account &amp; API Config.
+                    Configure <code>NEXT_PUBLIC_API_BASE_URL</code> on Netlify with your deployed HTTPS backend URL, or set an endpoint override in Account &amp; API Config.
                   </p>
                 </div>
               </div>

@@ -73,10 +73,18 @@ def build_ai_provider_matrix(ollama_info: dict[str, Any]) -> list[dict[str, Any]
             "name": "faster-whisper (CTranslate2)",
             "model": f"{s.whisper_model} ({s.whisper_compute_type})",
             "capabilities": ["speech_to_text", "subtitle_alignment"],
-            "available": whisper_ok,
-            "status": "Ready (CPU int8)" if whisper_ok else "Not Installed",
+            "available": whisper_ok and s.enable_local_whisper,
+            "status": (
+                "Ready (CPU int8)"
+                if (whisper_ok and s.enable_local_whisper)
+                else (
+                    "Disabled in 512 MB low-memory mode (Edge TTS word timings active)"
+                    if whisper_ok
+                    else "Not Installed (Using Edge TTS word timings)"
+                )
+            ),
             "estimated_cost": "$0 (Local CPU)",
-            "notes": "Word-level ASS & SRT subtitle transcription decoded via FFmpeg.",
+            "notes": "Word-level ASS & SRT subtitle alignment; automatically uses Edge TTS word timings in low-RAM mode.",
         },
         {
             "id": "wikimedia_nasa",

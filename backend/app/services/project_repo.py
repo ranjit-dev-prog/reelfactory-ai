@@ -163,7 +163,7 @@ def list_projects_out(
             clauses.append("status = ?")
             params.append(status_filter)
         if owner_user_id:
-            clauses.append("(user_id = ? OR user_id IS NULL)")
+            clauses.append("user_id = ?")
             params.append(owner_user_id)
         where_sql = f"WHERE {' AND '.join(clauses)} " if clauses else ""
         rows = conn.execute(

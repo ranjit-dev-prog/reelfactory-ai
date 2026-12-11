@@ -6,7 +6,7 @@ services:
     region: virginia
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    healthCheckPath: /health
+    healthCheckPath: /healthz
     autoDeploy: true
     envVars:
       - key: ENVIRONMENT

@@ -221,7 +221,7 @@ export default function SettingsPage() {
           Backend API Endpoint &amp; Authentication
         </h2>
         <p className="mt-1 text-xs text-slate-400">
-          Configured via <code>NEXT_PUBLIC_API_BASE_URL</code> or optional browser endpoint override for testing Cloud Run / reverse-proxied APIs.
+          Configured via <code>NEXT_PUBLIC_API_BASE_URL</code> or optional browser endpoint override for testing Render / cloud HTTPS APIs.
         </p>
         <form onSubmit={handleSaveBackendUrl} className="mt-3 grid gap-2 sm:grid-cols-12">
           <input

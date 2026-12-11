@@ -163,6 +163,14 @@ class Settings(BaseModel):
     admin_emails: str = Field(
         default_factory=lambda: os.getenv("ADMIN_EMAILS", "").strip()
     )
+    frontend_app_url: str = Field(
+        default_factory=lambda: _env_first("FRONTEND_URL", "APP_URL", default="https://reelfactory-ai.netlify.app")
+    )
+    smtp_host: str = Field(default_factory=lambda: os.getenv("SMTP_HOST", "").strip())
+    smtp_port: int = Field(default_factory=lambda: int(os.getenv("SMTP_PORT", "587")))
+    smtp_user: str = Field(default_factory=lambda: os.getenv("SMTP_USER", "").strip())
+    smtp_password: str = Field(default_factory=lambda: os.getenv("SMTP_PASSWORD", "").strip())
+    smtp_from: str = Field(default_factory=lambda: os.getenv("SMTP_FROM", "").strip())
     log_level: str = Field(
         default_factory=lambda: os.getenv("LOG_LEVEL", "INFO").strip().upper()
     )

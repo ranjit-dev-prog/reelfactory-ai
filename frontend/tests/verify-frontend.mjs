@@ -53,6 +53,7 @@ for (const file of jsFiles) {
 const requiredRoutes = [
   "index.html",
   "login.html",
+  "forgot-password.html",
   "dashboard.html",
   "topics.html",
   "scripts.html",
@@ -64,6 +65,7 @@ const requiredRoutes = [
   "calendar.html",
   "brand.html",
   "settings.html",
+  "admin.html",
 ];
 
 for (const routeFile of requiredRoutes) {

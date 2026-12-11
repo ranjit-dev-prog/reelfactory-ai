@@ -168,6 +168,79 @@ def test_rbac_user_isolation_password_rotation_and_audit_logs(isolated_client: T
         == 200
     )
 
+    # 7. Admin reset-token + reset-password workflow + legacy unowned row isolation + headers
+    healthz = isolated_client.get("/healthz")
+    assert healthz.status_code == 200 and healthz.json()["status"] == "ok"
+    assert healthz.headers.get("x-content-type-options") == "nosniff"
+    assert healthz.headers.get("x-frame-options") == "DENY"
+
+    from app.database import db_session, utc_now_iso
+
+    with db_session() as conn:
+        conn.execute(
+            "INSERT INTO projects (id, user_id, title, category, created_at, updated_at) VALUES (?, NULL, ?, ?, ?, ?)",
+            ("legacy-unowned-1", "Legacy Admin Workspace", "Science", utc_now_iso(), utc_now_iso()),
+        )
+    # Creator Two cannot read or delete legacy unowned projects
+    assert (
+        isolated_client.get(
+            "/api/projects/legacy-unowned-1",
+            headers={"Authorization": f"Bearer {c2_token}"},
+        ).status_code
+        == 403
+    )
+    # Admin can inspect legacy rows
+    assert (
+        isolated_client.get(
+            "/api/projects/legacy-unowned-1",
+            headers={"Authorization": f"Bearer {admin_token}"},
+        ).status_code
+        == 200
+    )
+
+    # Forgot password (neutral message, never leaks tokens) + admin recovery token + password reset
+    fp = isolated_client.post("/api/auth/forgot-password", json={"email": "creator2@example.com"})
+    assert fp.status_code == 200 and "reset_token" not in fp.json()
+
+    c2_me = isolated_client.get("/api/auth/me", headers={"Authorization": f"Bearer {c2_token}"}).json()
+    tok_res = isolated_client.post(
+        "/api/auth/admin/reset-token",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"user_id": c2_me["id"]},
+    )
+    assert tok_res.status_code == 200
+    recovery_code = tok_res.json()["reset_token"]
+
+    rp = isolated_client.post(
+        "/api/auth/reset-password",
+        json={
+            "email": "creator2@example.com",
+            "reset_token": recovery_code,
+            "new_password": "resetStrongPassword99",
+        },
+    )
+    assert rp.status_code == 200
+    # Token is single-use
+    assert (
+        isolated_client.post(
+            "/api/auth/reset-password",
+            json={
+                "email": "creator2@example.com",
+                "reset_token": recovery_code,
+                "new_password": "anotherPassword123",
+            },
+        ).status_code
+        == 400
+    )
+    # Login works with new password
+    assert (
+        isolated_client.post(
+            "/api/auth/login",
+            json={"email": "creator2@example.com", "password": "resetStrongPassword99"},
+        ).status_code
+        == 200
+    )
+
 
 def test_signed_media_urls_and_production_env_validation(
     isolated_client: TestClient, monkeypatch
