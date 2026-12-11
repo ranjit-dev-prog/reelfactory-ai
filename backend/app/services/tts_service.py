@@ -256,17 +256,19 @@ async def generate_voiceover(
         raise ValueError("Narration text is too short to generate voiceover.")
 
     settings = get_settings()
-    rate = _validate_rate(rate)
+    rate = _validate_rate(rate or settings.tts_rate)
+    voice_name = (voice_name or settings.tts_voice or "en-US-AndrewNeural").strip()
+    effective_engine = settings.tts_provider if engine == "auto" and settings.tts_provider in ("edge_tts", "offline_sapi") else engine
     output_mp3 = settings.audio_dir / f"{project_id}_voiceover.mp3"
 
     used_engine = ""
     word_timings: list[dict[str, Any]] = []
 
-    if engine == "offline_sapi":
+    if effective_engine == "offline_sapi":
         _, word_timings, used_engine = await asyncio.to_thread(
             _synthesize_offline_sapi, cleaned_text, rate, output_mp3
         )
-    elif engine == "edge_tts":
+    elif effective_engine == "edge_tts":
         _, word_timings, used_engine = await _synthesize_edge_tts(
             cleaned_text, voice_name, rate, output_mp3
         )

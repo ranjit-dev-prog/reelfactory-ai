@@ -111,22 +111,28 @@ def _zoompan_expr(movement: str, frames: int, width: int = WIDTH, height: int = 
     )
 
 
+def _resolve_bold_font(size: int) -> ImageFont.FreeTypeFont | ImageFont.ImageFont:
+    for candidate in (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        "C:/Windows/Fonts/segoeuib.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    ):
+        if Path(candidate).exists():
+            try:
+                return ImageFont.truetype(candidate, size=size)
+            except Exception:
+                pass
+    return ImageFont.load_default()
+
+
 def _create_watermark_overlay_png(
     dest_path: Path, watermark_text: str, logo_path: Optional[Path] = None
 ) -> Path:
-    """Render a subtle semi-transparent Curiosity.exe watermark badge PNG for FFmpeg overlay."""
+    """Render a subtle semi-transparent badge PNG for FFmpeg overlay."""
     canvas = Image.new("RGBA", (WIDTH, HEIGHT), (0, 0, 0, 0))
     draw = ImageDraw.Draw(canvas)
-
-    # Top-left safe badge (well inside 9:16 safe margins)
-    font = ImageFont.load_default()
-    for candidate in ("C:/Windows/Fonts/segoeuib.ttf", "C:/Windows/Fonts/arialbd.ttf"):
-        if Path(candidate).exists():
-            try:
-                font = ImageFont.truetype(candidate, size=28)
-                break
-            except Exception:
-                pass
+    font = _resolve_bold_font(28)
 
     x0, y0 = 48, 86
     if logo_path and logo_path.exists():
@@ -150,6 +156,54 @@ def _create_watermark_overlay_png(
             width=2,
         )
         draw.text((x0, y0 + 2), watermark_text, font=font, fill=(241, 245, 249, 220))
+
+    canvas.save(dest_path, format="PNG")
+    return dest_path
+
+
+def _create_on_screen_text_png(
+    dest_path: Path, on_screen_text: str, width: int = WIDTH, height: int = HEIGHT
+) -> Path:
+    """Render crisp high-contrast on-screen headline overlay PNG positioned safely inside frame."""
+    import textwrap
+
+    canvas = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(canvas)
+    cleaned = " ".join(on_screen_text.split()).strip()[:90]
+    if not cleaned:
+        canvas.save(dest_path, format="PNG")
+        return dest_path
+
+    font_size = max(34, min(52, int(width * 0.044)))
+    font = _resolve_bold_font(font_size)
+    lines = textwrap.wrap(cleaned, width=26)[:2]
+    line_heights: list[int] = []
+    line_widths: list[int] = []
+    for line in lines:
+        bbox = draw.textbbox((0, 0), line, font=font)
+        line_widths.append(bbox[2] - bbox[0])
+        line_heights.append(bbox[3] - bbox[1])
+
+    pad_x, pad_y = 34, 22
+    gap = 10
+    box_w = min(width - 96, max(line_widths) + pad_x * 2)
+    box_h = sum(line_heights) + gap * max(0, len(lines) - 1) + pad_y * 2
+    box_x = (width - box_w) // 2
+    box_y = int(height * 0.11)
+
+    draw.rounded_rectangle(
+        [box_x, box_y, box_x + box_w, box_y + box_h],
+        radius=24,
+        fill=(10, 15, 30, 195),
+        outline=(56, 189, 248, 175),
+        width=3,
+    )
+
+    cur_y = box_y + pad_y
+    for line, lw, lh in zip(lines, line_widths, line_heights):
+        tx = (width - lw) // 2
+        draw.text((tx, cur_y), line, font=font, fill=(248, 250, 252, 245))
+        cur_y += lh + gap
 
     canvas.save(dest_path, format="PNG")
     return dest_path
@@ -185,6 +239,7 @@ def assemble_vertical_reel(
     aspect_ratio: str = "9:16",
     color_preset: str = "none",
     export_preset: str = "high",
+    on_screen_text: str = "",
 ) -> dict[str, Any]:
     """Assemble final H.264 30fps MP4 (9:16, 16:9, or 1:1) and thumbnail."""
     target_w, target_h = ASPECT_DIMENSIONS.get(aspect_ratio, (WIDTH, HEIGHT))
@@ -396,18 +451,30 @@ def assemble_vertical_reel(
             step_label="audio_mix",
         )
 
-        # Stage 4: Burn ASS subtitles + overlay watermark -> Final 1080x1920 H.264 30fps MP4
-        report(88, "Burning subtitles & exporting vertical 1080x1920 MP4")
+        # Stage 4: Overlay on-screen text + watermark + burn ASS subtitles -> Final MP4
+        report(88, "Burning overlays, subtitles & exporting MP4")
         final_inputs = ["-i", visual_track.name, "-i", mixed_audio.name]
         v_chain = "[0:v]"
         filter_v: list[str] = []
+        next_overlay_idx = 2
+
+        if on_screen_text.strip():
+            ost_path = work_dir / "on_screen_text.png"
+            _create_on_screen_text_png(ost_path, on_screen_text.strip(), target_w, target_h)
+            final_inputs.extend(["-i", ost_path.name])
+            filter_v.append(
+                f"{v_chain}[{next_overlay_idx}:v]overlay=0:0:enable='between(t,0,4.2)'[vost]"
+            )
+            v_chain = "[vost]"
+            next_overlay_idx += 1
 
         if include_watermark and (watermark_text.strip() or (logo_path and logo_path.exists())):
             wm_path = work_dir / "watermark.png"
             _create_watermark_overlay_png(wm_path, watermark_text, logo_path)
             final_inputs.extend(["-i", wm_path.name])
-            filter_v.append(f"{v_chain}[2:v]overlay=0:0[vwm]")
+            filter_v.append(f"{v_chain}[{next_overlay_idx}:v]overlay=0:0[vwm]")
             v_chain = "[vwm]"
+            next_overlay_idx += 1
 
         if ass_subtitle_path and ass_subtitle_path.exists():
             local_ass = work_dir / "subtitles.ass"

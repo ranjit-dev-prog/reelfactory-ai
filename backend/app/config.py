@@ -220,6 +220,18 @@ class Settings(BaseModel):
     smtp_from: str = Field(default_factory=lambda: os.getenv("SMTP_FROM", "").strip())
 
     # Speech, Audio & Video processing
+    tts_provider: str = Field(
+        default_factory=lambda: os.getenv("TTS_PROVIDER", "auto").strip().lower()
+    )
+    tts_voice: str = Field(
+        default_factory=lambda: os.getenv("TTS_VOICE", "en-US-AndrewNeural").strip()
+    )
+    tts_rate: str = Field(
+        default_factory=lambda: os.getenv("TTS_RATE", "+0%").strip()
+    )
+    visual_provider: str = Field(
+        default_factory=lambda: os.getenv("VISUAL_PROVIDER", "auto_free").strip().lower()
+    )
     enable_local_whisper: bool = Field(
         default_factory=lambda: _env_bool("ENABLE_LOCAL_WHISPER", True)
     )

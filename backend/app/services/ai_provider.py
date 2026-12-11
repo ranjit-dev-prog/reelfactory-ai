@@ -139,8 +139,12 @@ async def probe_ollama() -> tuple[bool, list[str]]:
     return bool(info["reachable"]), list(info["installed_models"])
 
 
-async def generate_json_with_gemini(prompt: str, system_instruction: str) -> tuple[Any, str]:
-    """Call Google Gemini API via official google-genai SDK."""
+async def generate_json_with_gemini(
+    prompt: str,
+    system_instruction: str,
+    response_schema: Optional[type[Any]] = None,
+) -> tuple[Any, str]:
+    """Call Google Gemini API via official google-genai SDK with structured JSON validation."""
     settings = get_settings()
     if not settings.gemini_api_key:
         raise AIProviderError("GEMINI_API_KEY is not configured in environment variables.")
@@ -152,14 +156,17 @@ async def generate_json_with_gemini(prompt: str, system_instruction: str) -> tup
 
     def _call() -> str:
         client = genai.Client(api_key=settings.gemini_api_key)
+        cfg_kwargs: dict[str, Any] = {
+            "system_instruction": system_instruction,
+            "response_mime_type": "application/json",
+            "temperature": 0.7,
+        }
+        if response_schema is not None:
+            cfg_kwargs["response_schema"] = response_schema
         response = client.models.generate_content(
             model=settings.gemini_model,
             contents=prompt,
-            config=types.GenerateContentConfig(
-                system_instruction=system_instruction,
-                response_mime_type="application/json",
-                temperature=0.7,
-            ),
+            config=types.GenerateContentConfig(**cfg_kwargs),
         )
         return response.text or ""
 
@@ -178,7 +185,14 @@ async def generate_json_with_gemini(prompt: str, system_instruction: str) -> tup
             ) from exc
         raise AIProviderError(f"Gemini API error: {msg}") from exc
 
-    return extract_json_object(raw_text), f"gemini:{settings.gemini_model}"
+    parsed = extract_json_object(raw_text)
+    if response_schema is not None:
+        try:
+            validated = response_schema.model_validate(parsed)
+            parsed = validated.model_dump()
+        except Exception as exc:
+            raise AIProviderError(f"Gemini response failed structured schema validation: {exc}") from exc
+    return parsed, f"gemini:{settings.gemini_model}"
 
 
 async def _prepare_ollama_request(

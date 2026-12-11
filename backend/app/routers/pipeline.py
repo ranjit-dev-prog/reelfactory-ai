@@ -30,6 +30,7 @@ from app.security import enforce_ai_rate_limit, require_resource_access, write_a
 from app.services.ai_provider import AIProviderError
 from app.services.chatbot_pipeline import (
     create_chatbot_pipeline_job_record,
+    create_retry_chatbot_job_record,
     dispatch_chatbot_job_worker,
     get_chatbot_job_status,
 )
@@ -560,3 +561,34 @@ def get_chatbot_pipeline_job(job_id: str, request: Request) -> ChatbotJobStatusO
     if owner_user_id is not None:
         require_resource_access(request, owner_user_id)
     return job_status
+
+
+@router.post(
+    "/pipeline/jobs/{job_id}/retry",
+    response_model=ChatbotJobCreatedOut,
+    dependencies=[Depends(enforce_ai_rate_limit)],
+)
+def retry_chatbot_pipeline_job(
+    job_id: str,
+    background_tasks: BackgroundTasks,
+    request: Request,
+) -> ChatbotJobCreatedOut:
+    """Retry a failed job from the failed stage while preserving completed stage outputs."""
+    try:
+        created, req_data, resume_state, owner_user_id = create_retry_chatbot_job_record(job_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    if owner_user_id is not None:
+        require_resource_access(request, owner_user_id)
+    background_tasks.add_task(
+        dispatch_chatbot_job_worker,
+        created.job_id,
+        created.project_id,
+        req_data,
+        resume_state,
+    )
+    write_audit_log("pipeline.chatbot_retry", f"job:{created.job_id}", "retry preserved stages", request=request)
+    return created

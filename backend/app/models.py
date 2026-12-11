@@ -240,6 +240,7 @@ class ProjectCreateRequest(BaseModel):
 
 
 class ScriptStructure(BaseModel):
+    title: str = ""
     hook_3s: str
     intro_5s: str
     main_body: str
@@ -250,8 +251,37 @@ class ScriptStructure(BaseModel):
     estimated_duration_sec: float
     factual_notes: str
     engine_used: str
+    on_screen_text: str = ""
+    suggested_music_style: str = "ambient_deep_space"
     caption_text: str = ""
     hashtags: list[str] = Field(default_factory=list)
+
+
+class GeminiScriptResponseSchema(BaseModel):
+    title: str = Field(min_length=3, max_length=180)
+    hook_3s: str = Field(min_length=4, max_length=240)
+    intro_5s: str = Field(min_length=4, max_length=320)
+    main_body: str = Field(min_length=12, max_length=2000)
+    ending: str = Field(min_length=4, max_length=320)
+    cta: str = Field(min_length=3, max_length=240)
+    on_screen_text: str = Field(default="", max_length=100)
+    suggested_music_style: str = Field(default="ambient_deep_space", max_length=80)
+    factual_notes: str = Field(default="", max_length=500)
+    caption_text: str = Field(default="", max_length=260)
+    hashtags: list[str] = Field(default_factory=list)
+
+
+class GeminiSceneItemSchema(BaseModel):
+    narration_segment: str = Field(default="", max_length=400)
+    visual_description: str = Field(min_length=4, max_length=320)
+    search_keywords: str = Field(default="", max_length=160)
+    image_prompt: str = Field(min_length=4, max_length=420)
+    on_screen_text: str = Field(default="", max_length=80)
+    camera_movement: str = Field(default="zoom_in", max_length=40)
+
+
+class GeminiStoryboardSchema(BaseModel):
+    scenes: list[GeminiSceneItemSchema] = Field(min_length=1, max_length=10)
 
 
 class ScriptGenerateRequest(BaseModel):
@@ -306,7 +336,7 @@ class SceneUpdateRequest(BaseModel):
 
 
 class SceneVisualGenerateRequest(BaseModel):
-    source: Literal["auto_free", "pillow_studio", "nasa", "wikimedia", "huggingface"] = "auto_free"
+    source: Literal["auto_free", "pillow_studio", "nasa", "wikimedia", "pexels", "huggingface", "gemini_imagen"] = "auto_free"
     scene_indices: Optional[list[int]] = None
 
 
@@ -475,6 +505,7 @@ class ChatbotGenerateRequest(BaseModel):
     tone: Literal["Engaging", "Storytelling", "Educational", "Suspense"] = "Engaging"
     duration_seconds: Literal[15, 30, 60] = 30
     voice_name: str = Field(default="en-US-AndrewNeural", max_length=80)
+    voice_rate: str = Field(default="+0%", max_length=12)
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
     include_watermark: bool = False
     music_track: str = Field(default="ambient_deep_space", max_length=60)

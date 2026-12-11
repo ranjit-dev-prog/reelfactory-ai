@@ -14,7 +14,7 @@ import httpx
 from PIL import Image, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
 from app.config import get_settings
-from app.models import CAMERA_MOVEMENTS
+from app.models import CAMERA_MOVEMENTS, GeminiStoryboardSchema
 from app.services.ai_provider import (
     WIKIPEDIA_HEADERS,
     AIProviderError,
@@ -458,16 +458,20 @@ Narration per scene:
 {chr(10).join(f'{i+1}. "{seg}"' for i, seg in enumerate(segments))}
 
 Return JSON with key "scenes" containing {scene_count} objects (concise strings, <=14 words each):
+- "narration_segment": exact narration line for this scene
 - "visual_description": concise 1-sentence visual shot description
 - "search_keywords": 2 to 3 English photography nouns for stock search
 - "image_prompt": short vertical composition prompt (no text overlays)
+- "on_screen_text": crisp 2 to 4 word headline label for this scene
 - "camera_movement": one of {CAMERA_MOVEMENTS}
 """
 
     parsed_scenes: list[dict[str, Any]] = []
     if provider in ("auto", "gemini") and settings.gemini_api_key:
         try:
-            data, _ = await generate_json_with_gemini(prompt, system_instruction)
+            data, _ = await generate_json_with_gemini(
+                prompt, system_instruction, response_schema=GeminiStoryboardSchema
+            )
             parsed_scenes = data.get("scenes", [])
         except AIProviderError:
             if provider == "gemini":
@@ -830,6 +834,35 @@ async def fetch_pexels_image(
     return None
 
 
+async def generate_gemini_imagen_image(prompt: str, dest_path: Path) -> Path:
+    """Call Google Gemini Imagen API via google-genai SDK when GEMINI_API_KEY supports Imagen."""
+    settings = get_settings()
+    if not settings.gemini_api_key:
+        raise AIProviderError("GEMINI_API_KEY is not configured for Imagen.")
+    try:
+        import asyncio
+        from google import genai
+        from google.genai import types
+    except ImportError as exc:
+        raise AIProviderError("google-genai package is not installed.") from exc
+
+    def _generate() -> bytes:
+        client = genai.Client(api_key=settings.gemini_api_key)
+        res = client.models.generate_images(
+            model="imagen-3.0-fast-generate-001",
+            prompt=prompt,
+            config=types.GenerateImagesConfig(number_of_images=1, aspect_ratio="9:16"),
+        )
+        images = getattr(res, "generated_images", None) or []
+        if not images or not getattr(images[0], "image", None) or not images[0].image.image_bytes:
+            raise AIProviderError("Gemini Imagen returned no image bytes.")
+        return images[0].image.image_bytes
+
+    raw_bytes = await asyncio.to_thread(_generate)
+    normalize_image_bytes_to_vertical(raw_bytes, dest_path)
+    return dest_path
+
+
 async def acquire_scene_visual(
     project_id: str,
     scene: dict[str, Any],
@@ -841,6 +874,13 @@ async def acquire_scene_visual(
 ) -> tuple[Path, str, str]:
     """Acquire or render one supersampled vertical scene image cleanly without fake APIs."""
     settings = get_settings()
+    effective_mode = (
+        settings.visual_provider
+        if source_mode == "auto_free" and settings.visual_provider in (
+            "pexels", "wikimedia", "nasa", "huggingface", "gemini_imagen", "pillow_studio"
+        )
+        else source_mode
+    )
     idx = int(scene["scene_index"])
     dest = settings.scenes_dir / project_id / f"scene_{idx + 1}.png"
     queries = _build_visual_search_queries(
@@ -852,32 +892,36 @@ async def acquire_scene_visual(
         explicit_keywords=str(scene.get("search_keywords") or ""),
     )
 
-    if source_mode == "huggingface":
+    if effective_mode == "gemini_imagen":
+        await generate_gemini_imagen_image(scene["image_prompt"], dest)
+        return dest, "gemini_imagen", "Google Gemini Imagen 3"
+
+    if effective_mode == "huggingface":
         await generate_huggingface_image(scene["image_prompt"], dest)
         return dest, "huggingface", f"Hugging Face ({settings.hf_image_model})"
 
-    if source_mode == "nasa":
+    if effective_mode == "nasa":
         for q in [*queries[:3], topic_title]:
             hit = await fetch_nasa_image(q, dest, used_urls)
             if hit:
                 return hit[0], "nasa_api", hit[2]
         raise AIProviderError(f"No NASA public domain images found for '{queries[0] if queries else topic_title}'.")
 
-    if source_mode == "wikimedia":
+    if effective_mode == "wikimedia":
         for q in [*queries[:4], topic_title]:
             hit = await fetch_wikimedia_image(q, dest, used_urls)
             if hit:
                 return hit[0], "wikimedia", hit[2]
         raise AIProviderError(f"No Wikimedia Commons images found for '{queries[0] if queries else topic_title}'.")
 
-    if source_mode == "pexels":
+    if effective_mode == "pexels":
         for q in [*queries[:3], topic_title]:
             hit = await fetch_pexels_image(q, dest, used_urls)
             if hit:
                 return hit[0], "pexels", hit[2]
         raise AIProviderError(f"No Pexels photos found for '{queries[0] if queries else topic_title}'.")
 
-    if source_mode == "auto_free":
+    if effective_mode == "auto_free":
         if settings.pexels_api_key:
             for q in [*queries[:3], topic_title]:
                 hit = await fetch_pexels_image(q, dest, used_urls)

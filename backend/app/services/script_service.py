@@ -6,7 +6,7 @@ import re
 from typing import Any, Optional
 
 from app.config import get_settings
-from app.models import ScriptStructure
+from app.models import GeminiScriptResponseSchema, ScriptStructure
 from app.services.ai_provider import (
     AIProviderError,
     fetch_wikipedia_facts,
@@ -33,14 +33,30 @@ def build_hashtags(category: str, topic_title: str) -> list[str]:
     return combined[:8]
 
 
+def _normalize_music_style(raw_style: str) -> str:
+    low = (raw_style or "").lower().strip()
+    if low in ("ambient_deep_space", "minimal_synth_pulse", "curious_marimba", "cinematic_wonder"):
+        return low
+    if any(k in low for k in ("synth", "tech", "fast", "electronic", "cyber", "pulse", "upbeat")):
+        return "minimal_synth_pulse"
+    if any(k in low for k in ("curious", "playful", "fact", "marimba", "light")):
+        return "curious_marimba"
+    if any(k in low for k in ("epic", "cinematic", "wonder", "dramatic", "inspir")):
+        return "cinematic_wonder"
+    return "ambient_deep_space"
+
+
 def _normalize_script_dict(
     data: dict[str, Any], topic_title: str, category: str, cta_default: str, engine: str
 ) -> ScriptStructure:
+    title = str(data.get("title") or topic_title).strip()
     hook = str(data.get("hook_3s") or "").strip()
     intro = str(data.get("intro_5s") or "").strip()
     body = str(data.get("main_body") or "").strip()
     ending = str(data.get("ending") or "").strip()
     cta = str(data.get("cta") or cta_default).strip()
+    on_screen_text = str(data.get("on_screen_text") or title or hook).strip()[:90]
+    suggested_music_style = _normalize_music_style(str(data.get("suggested_music_style") or ""))
     factual_notes = str(
         data.get("factual_notes")
         or "Verified core concepts; speculative future possibilities are clearly labeled."
@@ -51,7 +67,7 @@ def _normalize_script_dict(
     word_count = len(re.findall(r"\b\w+\b", full_narration))
     est_sec = estimate_narration_seconds(full_narration)
 
-    caption = str(data.get("caption_text") or f"{topic_title} — explained in under 45 seconds.").strip()
+    caption = str(data.get("caption_text") or f"{title} — explained in under 45 seconds.").strip()
     hashtags = data.get("hashtags")
     if not isinstance(hashtags, list) or not hashtags:
         hashtags = build_hashtags(category, topic_title)
@@ -59,6 +75,7 @@ def _normalize_script_dict(
         hashtags = [str(h if str(h).startswith("#") else f"#{h}") for h in hashtags[:10]]
 
     return ScriptStructure(
+        title=title,
         hook_3s=hook,
         intro_5s=intro,
         main_body=body,
@@ -69,6 +86,8 @@ def _normalize_script_dict(
         estimated_duration_sec=est_sec,
         factual_notes=factual_notes,
         engine_used=engine,
+        on_screen_text=on_screen_text,
+        suggested_music_style=suggested_music_style,
         caption_text=caption,
         hashtags=hashtags,
     )
@@ -170,6 +189,9 @@ Required 5-part structure:
 5. "cta": Natural call to action ending with "{cta_text}" (8-15 words).
 
 Also include:
+- "title": Engaging, clickable short-form Reel title (max 80 chars).
+- "on_screen_text": Short punchy on-screen hook headline (3-7 words, max 48 chars).
+- "suggested_music_style": One of "ambient_deep_space", "minimal_synth_pulse", "curious_marimba", "cinematic_wonder".
 - "factual_notes": Brief note distinguishing verified facts from any open speculation.
 - "caption_text": Social media caption (max 200 chars) for Reels/Shorts.
 - "hashtags": Array of 6-8 relevant hashtags starting with #.
@@ -178,7 +200,9 @@ Return ONLY a JSON object with those exact keys.
 """
 
     if provider == "gemini":
-        data, engine = await generate_json_with_gemini(prompt, system_instruction)
+        data, engine = await generate_json_with_gemini(
+            prompt, system_instruction, response_schema=GeminiScriptResponseSchema
+        )
         return _normalize_script_dict(data, topic_title, category, cta_text, engine)
 
     if provider == "ollama":
@@ -188,11 +212,13 @@ Return ONLY a JSON object with those exact keys.
     if provider == "wikipedia":
         return await _synthesize_from_wikipedia(topic_title, category, cta_text, target_duration_sec)
 
-    # Auto waterfall: Gemini -> Local Ollama -> Wikipedia Fact Synthesizer
+    # Auto waterfall: Gemini -> Local Ollama -> Wikipedia Fact Synthesizer -> Conversational Fallback
     errors: list[str] = []
     if settings.gemini_api_key:
         try:
-            data, engine = await generate_json_with_gemini(prompt, system_instruction)
+            data, engine = await generate_json_with_gemini(
+                prompt, system_instruction, response_schema=GeminiScriptResponseSchema
+            )
             return _normalize_script_dict(data, topic_title, category, cta_text, engine)
         except AIProviderError as exc:
             errors.append(str(exc))

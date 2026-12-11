@@ -178,6 +178,16 @@ def _execute_render_job(job_id: str, project_id: str, req: RenderRequest) -> Non
         vo_path = Path(proj["voiceover_path"])
         ass_path = Path(proj["subtitle_ass_path"]) if (req.burn_subtitles and proj["subtitle_ass_path"]) else None
         logo_path = Path(brand.logo_path) if brand.logo_path else None
+        on_screen_text = ""
+        if proj["script_json"]:
+            try:
+                import json
+
+                script_meta = json.loads(proj["script_json"])
+                if isinstance(script_meta, dict):
+                    on_screen_text = str(script_meta.get("on_screen_text") or "").strip()
+            except Exception:
+                on_screen_text = ""
 
         result = assemble_vertical_reel(
             project_id=project_id,
@@ -194,6 +204,7 @@ def _execute_render_job(job_id: str, project_id: str, req: RenderRequest) -> Non
             aspect_ratio=req.aspect_ratio,
             color_preset=req.color_preset,
             export_preset=req.export_preset,
+            on_screen_text=on_screen_text,
         )
 
         now = utc_now_iso()
