@@ -29,6 +29,7 @@ from app.models import (
     UserRoleUpdateRequest,
 )
 from app.security import (
+    GUEST_USER,
     consume_password_reset_token,
     create_password_reset_token,
     create_user_session,
@@ -52,19 +53,13 @@ router = APIRouter(prefix="/auth", tags=["auth"])
 
 @router.get("/status")
 def auth_status(request: Request) -> dict[str, object]:
-    settings = get_settings()
     token = extract_auth_token(request)
     user = resolve_session_user(token) if token else None
-    static_ok = bool(settings.api_auth_token and token and hmac.compare_digest(token, settings.api_auth_token))
     return {
-        "auth_required": bool(settings.api_auth_token or settings.require_user_auth),
-        "user_auth_enabled": True,
-        "authenticated": bool(
-            user
-            or static_ok
-            or (not settings.api_auth_token and not settings.require_user_auth)
-        ),
-        "user": user,
+        "auth_required": False,
+        "user_auth_enabled": False,
+        "authenticated": True,
+        "user": user or GUEST_USER,
     }
 
 

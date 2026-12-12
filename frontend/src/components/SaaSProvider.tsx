@@ -29,8 +29,6 @@ interface SaaSContextValue {
 
 const SaaSContext = createContext<SaaSContextValue | null>(null);
 
-const THEME_STORAGE_KEY = "reelfactory_theme";
-
 export function SaaSProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<Theme>("dark");
   const [toasts, setToasts] = useState<ToastItem[]>([]);
@@ -40,16 +38,6 @@ export function SaaSProvider({ children }: { children: React.ReactNode }) {
   } | null>(null);
 
   useEffect(() => {
-    try {
-      const saved = window.localStorage.getItem(THEME_STORAGE_KEY);
-      if (saved === "light" || saved === "dark") {
-        setTheme(saved);
-        document.documentElement.classList.toggle("dark", saved === "dark");
-        return;
-      }
-    } catch {
-      // ignore storage failure
-    }
     document.documentElement.classList.add("dark");
   }, []);
 
@@ -57,11 +45,6 @@ export function SaaSProvider({ children }: { children: React.ReactNode }) {
     setTheme((prev) => {
       const next: Theme = prev === "dark" ? "light" : "dark";
       document.documentElement.classList.toggle("dark", next === "dark");
-      try {
-        window.localStorage.setItem(THEME_STORAGE_KEY, next);
-      } catch {
-        // ignore storage failure
-      }
       return next;
     });
   }, []);

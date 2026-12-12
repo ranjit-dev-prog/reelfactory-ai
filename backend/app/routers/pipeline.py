@@ -26,7 +26,7 @@ from app.models import (
     SubtitleGenerateRequest,
     VoiceoverRequest,
 )
-from app.security import enforce_ai_rate_limit, require_resource_access, write_audit_log
+from app.security import GUEST_USER_ID, enforce_ai_rate_limit, require_resource_access, write_audit_log
 from app.services.ai_provider import AIProviderError
 from app.services.chatbot_pipeline import (
     create_chatbot_pipeline_job_record,
@@ -545,7 +545,7 @@ def start_chatbot_pipeline(
 ) -> ChatbotJobCreatedOut:
     """Create a 4-stage chatbot reel job, schedule BackgroundTasks worker, and return <300ms."""
     user = getattr(request.state, "user", None)
-    user_id = user.get("id") if isinstance(user, dict) else None
+    user_id = user.get("id") if isinstance(user, dict) else GUEST_USER_ID
     created, req_data = create_chatbot_pipeline_job_record(req, user_id=user_id)
     background_tasks.add_task(dispatch_chatbot_job_worker, created.job_id, created.project_id, req_data)
     write_audit_log("pipeline.chatbot_generate", f"job:{created.job_id}", req.prompt[:120], request=request)

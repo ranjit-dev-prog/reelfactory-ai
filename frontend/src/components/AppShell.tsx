@@ -12,23 +12,17 @@ import {
   Film,
   Home,
   LayoutDashboard,
-  LogIn,
   Menu,
-  Moon,
   Palette,
   Scissors,
   Settings,
   Sparkles,
-  Sun,
-  UserCheck,
   X,
 } from "lucide-react";
-import { useEffect, useState } from "react";
-import { api, AuthUser } from "@/lib/api";
-import { useSaaS } from "@/components/SaaSProvider";
+import { useState } from "react";
 
 const NAV_ITEMS = [
-  { href: "/", label: "Create Reel", icon: Sparkles },
+  { href: "/", label: "Chatbot Studio", icon: Sparkles },
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/topics", label: "Topic Discovery", icon: Compass },
   { href: "/scripts", label: "Script Editor", icon: FileText },
@@ -54,55 +48,45 @@ export function AppShell({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
-  const { theme, toggleTheme } = useSaaS();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [authRequired, setAuthRequired] = useState(false);
-  const [authChecked, setAuthChecked] = useState(false);
-
-  useEffect(() => {
-    api
-      .getAuthStatus()
-      .then((res) => {
-        setUser(res.user || null);
-        setAuthRequired(Boolean(res.auth_required));
-      })
-      .catch(() => setUser(null))
-      .finally(() => setAuthChecked(true));
-  }, [pathname]);
 
   const sidebarContent = (
-    <div className="flex h-full flex-col justify-between bg-panel border-r border-panelBorder p-4">
+    <div className="flex h-full flex-col justify-between border-r border-white/10 bg-[#08080a] p-4">
       <div>
         <Link
           href="/"
-          className="flex items-center gap-2.5 rounded-lg px-2 py-2 text-slate-100 hover:bg-slate-800/50"
+          className="flex items-center gap-2.5 rounded-xl px-2 py-2 text-white hover:bg-white/[0.05]"
         >
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-sky-500/20 border border-sky-400/30 text-sky-400">
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/20 bg-white/[0.06] text-white">
             <Sparkles className="h-4 w-4" />
           </div>
           <div>
-            <div className="text-sm font-semibold tracking-tight text-white">ReelFactory AI</div>
-            <div className="text-[11px] text-slate-400">Cloud Studio Workspace</div>
+            <div className="font-mono text-xs font-semibold tracking-widest text-white">
+              REELFACTORY
+            </div>
+            <div className="text-[11px] text-zinc-400">Open Studio Workspace</div>
           </div>
         </Link>
 
         <div className="mt-6 space-y-1">
-          <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-slate-500">
+          <div className="px-2 pb-1 text-[11px] font-medium uppercase tracking-wider text-zinc-500">
             Production Workspace
           </div>
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
-            const active = pathname === item.href || pathname?.startsWith(`${item.href}/`);
+            const active =
+              item.href === "/"
+                ? pathname === "/"
+                : pathname === item.href || pathname?.startsWith(`${item.href}/`);
             return (
               <Link
                 key={item.href}
                 href={item.href}
                 onClick={() => setMobileOpen(false)}
-                className={`flex min-h-[44px] items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
+                className={`flex min-h-[42px] items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
                   active
-                    ? "bg-sky-500/15 text-sky-400 border border-sky-500/30"
-                    : "text-slate-300 hover:bg-slate-800/60 hover:text-white border border-transparent"
+                    ? "border border-white/20 bg-white/[0.08] text-white"
+                    : "border border-transparent text-zinc-400 hover:bg-white/[0.04] hover:text-white"
                 }`}
               >
                 <span className="flex items-center gap-2.5">
@@ -112,37 +96,21 @@ export function AppShell({
               </Link>
             );
           })}
-          {user?.role === "admin" && (
-            <Link
-              href="/admin"
-              onClick={() => setMobileOpen(false)}
-              className={`flex min-h-[44px] items-center justify-between rounded-lg px-3 py-2 text-sm font-medium transition-colors ${
-                pathname === "/admin"
-                  ? "bg-sky-500/15 text-sky-400 border border-sky-500/30"
-                  : "text-slate-300 hover:bg-slate-800/60 hover:text-white border border-transparent"
-              }`}
-            >
-              <span className="flex items-center gap-2.5">
-                <UserCheck className="h-4 w-4 shrink-0 text-emerald-400" />
-                <span>Admin Console</span>
-              </span>
-            </Link>
-          )}
         </div>
       </div>
 
-      <div className="space-y-2 border-t border-panelBorder pt-4">
+      <div className="space-y-2 border-t border-white/10 pt-4">
         <Link
           href="/"
-          className="flex min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-xs text-slate-400 hover:bg-slate-800/50 hover:text-slate-200"
+          className="flex min-h-[40px] items-center gap-2 rounded-lg px-3 py-2 text-xs text-zinc-400 hover:bg-white/[0.04] hover:text-white"
         >
           <Home className="h-3.5 w-3.5" />
-          Landing Overview
+          Back to Chatbot Studio
         </Link>
-        <div className="rounded-lg bg-obsidian border border-panelBorder p-3 text-xs">
-          <div className="font-medium text-white">Cloud Production Engine</div>
-          <p className="mt-1 text-[11px] leading-relaxed text-slate-400">
-            FFmpeg multi-aspect studio on Render + Supabase PostgreSQL &amp; Storage.
+        <div className="rounded-xl border border-white/10 bg-white/[0.03] p-3 text-xs">
+          <div className="font-medium text-white">Zero-Login Studio</div>
+          <p className="mt-1 text-[11px] leading-relaxed text-zinc-400">
+            Direct FFmpeg + Edge-TTS + Gemini vertical reel pipeline with instant access.
           </p>
         </div>
       </div>
@@ -150,13 +118,13 @@ export function AppShell({
   );
 
   return (
-    <div className="flex min-h-screen overflow-x-hidden bg-obsidian text-slate-100">
+    <div className="flex min-h-screen overflow-x-hidden bg-[#050505] text-white">
       <aside className="hidden w-64 shrink-0 lg:block">{sidebarContent}</aside>
 
       {mobileOpen && (
         <div className="fixed inset-0 z-50 flex lg:hidden">
           <div
-            className="fixed inset-0 bg-black/70"
+            className="fixed inset-0 bg-black/75 backdrop-blur-sm"
             onClick={() => setMobileOpen(false)}
           />
           <div className="relative z-10 w-64">{sidebarContent}</div>
@@ -164,12 +132,12 @@ export function AppShell({
       )}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-panelBorder bg-obsidian/90 px-4 py-3 backdrop-blur md:px-8">
+        <header className="sticky top-0 z-20 flex flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#050505]/85 px-4 py-3 backdrop-blur-xl md:px-8">
           <div className="flex items-center gap-3">
             <button
               type="button"
               onClick={() => setMobileOpen(!mobileOpen)}
-              className="flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg border border-panelBorder bg-panel p-2 text-slate-300 lg:hidden"
+              className="flex min-h-[42px] min-w-[42px] items-center justify-center rounded-lg border border-white/15 bg-white/[0.04] p-2 text-zinc-200 lg:hidden"
               aria-label="Toggle navigation"
             >
               {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
@@ -179,67 +147,21 @@ export function AppShell({
                 {title}
               </h1>
               {subtitle && (
-                <p className="text-xs text-slate-400 md:text-sm">{subtitle}</p>
+                <p className="text-xs text-zinc-400 md:text-sm">{subtitle}</p>
               )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
             {actions}
-            <button
-              type="button"
-              onClick={toggleTheme}
-              className="flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-panelBorder bg-panel px-2.5 text-xs text-slate-300 hover:border-sky-500/40"
-              aria-label={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
-              title={theme === "dark" ? "Light theme" : "Dark theme"}
-            >
-              {theme === "dark" ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-            </button>
-            {user ? (
-              <Link
-                href="/settings"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-panelBorder bg-panel px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/40"
-              >
-                <UserCheck className="h-3.5 w-3.5 text-emerald-400" />
-                <span className="max-w-[120px] truncate">{user.name}</span>
-                <span className="rounded bg-slate-800 px-1.5 py-0.5 text-[10px] uppercase text-sky-400">
-                  {user.role}
-                </span>
-              </Link>
-            ) : (
-              <Link
-                href="/login"
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-panelBorder bg-panel px-3 py-1.5 text-xs font-medium text-slate-200 hover:border-sky-500/40"
-              >
-                <LogIn className="h-3.5 w-3.5 text-sky-400" />
-                <span>Sign In</span>
-              </Link>
-            )}
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-white/15 bg-white/[0.04] px-3 py-1.5 text-xs font-medium text-zinc-200">
+              <span className="h-2 w-2 rounded-full bg-white" />
+              Open Workspace
+            </span>
           </div>
         </header>
 
-        <main className="flex-1 px-4 py-6 md:px-8">
-          {authChecked && authRequired && !user && pathname !== "/settings" && pathname !== "/login" && pathname !== "/forgot-password" && (
-            <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-sky-500/35 bg-sky-500/10 px-4 py-3 text-xs text-sky-100">
-              <div className="flex items-start gap-2.5">
-                <LogIn className="mt-0.5 h-4 w-4 shrink-0 text-sky-400" />
-                <div>
-                  <div className="font-semibold">Workspace Sign-In Required</div>
-                  <p className="mt-0.5 opacity-85">
-                    This cloud workspace requires authentication to create videos, upload clips, and view saved projects.
-                  </p>
-                </div>
-              </div>
-              <Link
-                href="/login"
-                className="inline-flex min-h-[40px] items-center rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 hover:bg-sky-400"
-              >
-                Sign In / Register
-              </Link>
-            </div>
-          )}
-          {children}
-        </main>
+        <main className="flex-1 px-4 py-6 md:px-8">{children}</main>
       </div>
     </div>
   );

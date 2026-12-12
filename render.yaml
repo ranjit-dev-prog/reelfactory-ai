@@ -12,6 +12,8 @@ services:
       - key: ENVIRONMENT
         value: production
       - key: REQUIRE_USER_AUTH
+        value: "false"
+      - key: ALLOW_ALL_CORS
         value: "true"
       - key: FRONTEND_ORIGIN
         value: https://reelfactory-ai.netlify.app

@@ -3,9 +3,9 @@ import "./globals.css";
 import { SaaSProvider } from "@/components/SaaSProvider";
 
 export const metadata: Metadata = {
-  title: "ReelFactory AI — Cloud Short-Video Production Platform",
+  title: "REELFACTORY // STUDIO — AI Short-Video Chatbot",
   description:
-    "Cloud-ready AI-assisted video generation and FFmpeg multi-aspect editing studio for short-form creators and teams.",
+    "Monochrome glassmorphism AI studio: enter a prompt to generate script, voiceover, clips, subtitles, and 9:16 MP4 reels.",
 };
 
 export default function RootLayout({
@@ -15,7 +15,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="en" className="dark" suppressHydrationWarning>
-      <body className="min-h-screen bg-obsidian font-sans antialiased transition-colors">
+      <body className="min-h-screen bg-[#050505] font-sans text-white antialiased">
         <SaaSProvider>{children}</SaaSProvider>
       </body>
     </html>

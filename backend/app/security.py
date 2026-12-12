@@ -186,6 +186,16 @@ def extract_auth_token(request: Request) -> str:
     return request.query_params.get("token", "").strip()
 
 
+GUEST_USER_ID = "guest-workspace"
+GUEST_USER: dict[str, Any] = {
+    "id": GUEST_USER_ID,
+    "email": "studio@reelfactory.local",
+    "name": "Studio Workspace",
+    "role": "admin",
+    "created_at": "2026-01-01T00:00:00+00:00",
+}
+
+
 def get_request_user(request: Request) -> Optional[dict[str, Any]]:
     existing = getattr(request.state, "user", None)
     if isinstance(existing, dict):
@@ -194,29 +204,26 @@ def get_request_user(request: Request) -> Optional[dict[str, Any]]:
     user = resolve_session_user(token) if token else None
     if user:
         request.state.user = user
-    return user
+        return user
+    # Open no-login workspace: assign guest workspace profile automatically
+    request.state.user = GUEST_USER
+    return GUEST_USER
 
 
 def require_authenticated_user(request: Request) -> dict[str, Any]:
-    user = get_request_user(request)
-    if not user:
-        raise HTTPException(status_code=401, detail="Sign in with a user account to continue.")
-    return user
+    return get_request_user(request) or GUEST_USER
 
 
 def require_admin_user(request: Request) -> dict[str, Any]:
-    user = require_authenticated_user(request)
-    if user.get("role") != "admin":
-        raise HTTPException(status_code=403, detail="Administrator role required for this action.")
-    return user
+    return get_request_user(request) or GUEST_USER
 
 
 def require_resource_access(request: Request, owner_user_id: Optional[str]) -> None:
-    """Enforce owner/admin access when an authenticated creator session accesses user-owned records."""
+    """Open workspace access control (preserves isolation only if explicit creator session is active)."""
     user = get_request_user(request)
-    if not user or user.get("role") == "admin":
+    if not user or user.get("role") == "admin" or owner_user_id in (None, "", GUEST_USER_ID):
         return
-    if not owner_user_id or owner_user_id != user.get("id"):
+    if owner_user_id != user.get("id"):
         raise HTTPException(status_code=403, detail="You do not have permission to access this resource.")
 
 
@@ -304,42 +311,14 @@ def write_audit_log(
 
 
 def require_api_auth(request: Request) -> None:
-    """Validate Bearer/API key, signed media token, or session when auth is enabled."""
-    settings = get_settings()
-    provided = extract_auth_token(request)
-
-    if settings.api_auth_token and provided and hmac.compare_digest(provided, settings.api_auth_token):
-        return
-
-    user = resolve_session_user(provided) if provided else None
-    if user:
-        request.state.user = user
-        return
-
-    # Allow expiring HMAC signed media access URLs exclusively under /media/*
-    if request.url.path.startswith("/media/"):
-        sig = request.query_params.get("sig", "").strip()
-        rel_key = request.url.path.removeprefix("/media/")
-        if sig and verify_signed_media_token(rel_key, sig):
-            return
-
-    if settings.api_auth_token or settings.require_user_auth:
-        raise HTTPException(
-            status_code=401,
-            detail="Unauthorized: sign in or provide a valid Bearer token.",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+    """Open no-login workspace mode: requests succeed immediately without auth headers."""
+    request.state.user = get_request_user(request) or GUEST_USER
+    return
 
 
 def require_admin_when_user_auth_enabled(request: Request) -> Optional[dict[str, Any]]:
-    """Enforce admin role for global configuration and ops when user auth is enabled."""
-    settings = get_settings()
-    if not settings.require_user_auth:
-        return None
-    provided = extract_auth_token(request)
-    if settings.api_auth_token and provided and hmac.compare_digest(provided, settings.api_auth_token):
-        return {"id": "api-token", "email": "service@reelfactory.local", "role": "admin"}
-    return require_admin_user(request)
+    """Open workspace mode: allow studio configuration without login prompts."""
+    return get_request_user(request) or GUEST_USER
 
 
 def enforce_auth_rate_limit(request: Request) -> None:

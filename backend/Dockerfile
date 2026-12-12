@@ -23,6 +23,7 @@ ENV BACKEND_HOST=0.0.0.0
 ENV BACKEND_PORT=8080
 ENV PORT=8080
 ENV STORAGE_DIR=/app/storage
+ENV DATABASE_PATH=/app/data/reelfactory.db
 ENV HF_HOME=/app/storage/hf_cache
 
 EXPOSE 8080

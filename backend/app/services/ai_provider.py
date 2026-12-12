@@ -172,27 +172,37 @@ async def generate_json_with_gemini(
 
     import asyncio
 
-    try:
-        raw_text = await asyncio.wait_for(asyncio.to_thread(_call), timeout=45.0)
-    except asyncio.TimeoutError as exc:
-        raise AIProviderError("Gemini API request timed out after 45 seconds.") from exc
-    except Exception as exc:
-        msg = str(exc)
-        if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower():
-            raise AIProviderError(
-                f"Gemini free-tier quota or rate limit reached ({settings.gemini_model}). "
-                "Wait a minute or switch to Local Ollama / Wikipedia Fact Mode."
-            ) from exc
-        raise AIProviderError(f"Gemini API error: {msg}") from exc
-
-    parsed = extract_json_object(raw_text)
-    if response_schema is not None:
+    last_err: Optional[Exception] = None
+    for attempt in range(2):
         try:
-            validated = response_schema.model_validate(parsed)
-            parsed = validated.model_dump()
+            raw_text = await asyncio.wait_for(asyncio.to_thread(_call), timeout=45.0)
+        except asyncio.TimeoutError as exc:
+            last_err = AIProviderError("Gemini API request timed out after 45 seconds.")
+            if attempt == 0:
+                continue
+            raise last_err from exc
         except Exception as exc:
-            raise AIProviderError(f"Gemini response failed structured schema validation: {exc}") from exc
-    return parsed, f"gemini:{settings.gemini_model}"
+            msg = str(exc)
+            if "429" in msg or "RESOURCE_EXHAUSTED" in msg or "quota" in msg.lower():
+                raise AIProviderError(
+                    f"Gemini free-tier quota or rate limit reached ({settings.gemini_model}). "
+                    "Wait a minute or switch to Local Ollama / Wikipedia Fact Mode."
+                ) from exc
+            raise AIProviderError(f"Gemini API error: {msg}") from exc
+
+        try:
+            parsed = extract_json_object(raw_text)
+            if response_schema is not None:
+                validated = response_schema.model_validate(parsed)
+                parsed = validated.model_dump()
+            return parsed, f"gemini:{settings.gemini_model}"
+        except Exception as exc:
+            last_err = AIProviderError(f"Gemini response failed structured schema validation: {exc}")
+            if attempt == 0:
+                continue
+            raise last_err from exc
+
+    raise last_err or AIProviderError("Gemini request failed.")
 
 
 async def _prepare_ollama_request(

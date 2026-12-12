@@ -797,6 +797,46 @@ async def generate_huggingface_image(prompt: str, dest_path: Path) -> Path:
         return dest_path
 
 
+async def fetch_pixabay_image(
+    query: str, dest_path: Path, skip_urls: set[str]
+) -> Optional[tuple[Path, str, str]]:
+    """Fetch a vertical stock photo from Pixabay API when PIXABAY_API_KEY is configured."""
+    settings = get_settings()
+    if not settings.pixabay_api_key:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=18.0) as client:
+            resp = await client.get(
+                "https://pixabay.com/api/",
+                params={
+                    "key": settings.pixabay_api_key,
+                    "q": query[:100],
+                    "image_type": "photo",
+                    "orientation": "vertical",
+                    "safesearch": "true",
+                    "per_page": 8,
+                },
+            )
+            if resp.status_code != 200:
+                return None
+            hits = resp.json().get("hits") or []
+            for hit in hits:
+                url = hit.get("largeImageURL") or hit.get("fullHDURL") or hit.get("webformatURL")
+                if not url or url in skip_urls:
+                    continue
+                img_resp = await client.get(url, follow_redirects=True)
+                if img_resp.status_code != 200 or len(img_resp.content) < 25_000:
+                    continue
+                if _image_quality_ok(img_resp.content, min_short_side=500, max_aspect=2.8):
+                    normalize_image_bytes_to_vertical(img_resp.content, dest_path)
+                    skip_urls.add(url)
+                    user_name = hit.get("user") or "Pixabay"
+                    return dest_path, url, f"Pixabay ({user_name})"
+    except Exception:
+        return None
+    return None
+
+
 async def fetch_pexels_image(
     query: str, dest_path: Path, skip_urls: set[str]
 ) -> Optional[tuple[Path, str, str]]:
@@ -927,6 +967,11 @@ async def acquire_scene_visual(
                 hit = await fetch_pexels_image(q, dest, used_urls)
                 if hit:
                     return hit[0], "pexels", hit[2]
+        if settings.pixabay_api_key:
+            for q in [*queries[:3], topic_title]:
+                hit = await fetch_pixabay_image(q, dest, used_urls)
+                if hit:
+                    return hit[0], "pixabay", hit[2]
         if settings.hf_api_token:
             try:
                 await generate_huggingface_image(scene["image_prompt"], dest)

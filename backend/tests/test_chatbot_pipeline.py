@@ -145,7 +145,7 @@ def test_chatbot_pipeline_generate_poll_and_ffprobe_vertical_mp4(
     assert final_job["script"] and len(final_job["script"]["full_narration"]) > 20
     assert len(final_job["clips"]) >= 3
     assert final_job["audio_url"]
-    assert final_job["video_url"]
+    assert final_job["video_url"] == f"/storage/outputs/{job_id}.mp4"
 
     audio_resp = chatbot_client.get(final_job["audio_url"])
     assert audio_resp.status_code == 200
@@ -166,7 +166,19 @@ def test_chatbot_pipeline_generate_poll_and_ffprobe_vertical_mp4(
     downloaded_mp4.write_bytes(video_resp.content)
     assert downloaded_mp4.stat().st_size > 20_000
 
-    # Verify 9:16 vertical video geometry using ffprobe (or ffmpeg -i on Windows imageio-ffmpeg bundles)
+    # Verify topic / voice alias request payload validation cleanly
+    from app.models import ChatbotGenerateRequest
+
+    alias_req = ChatbotGenerateRequest(
+        topic="Why sleep repairs memory",
+        tone="Viral Hook",
+        voice="Male Deep",
+        duration_seconds=30,
+    )
+    assert alias_req.prompt == "Why sleep repairs memory"
+    assert alias_req.voice_name == "Male Deep"
+
+    # Verify 9:16 vertical H.264/AAC video geometry using ffprobe (or ffmpeg -i on Windows)
     ffmpeg_exe = resolve_ffmpeg_executable()
     ffprobe_exe = resolve_ffprobe_executable(ffmpeg_exe=ffmpeg_exe)
     if ffprobe_exe:
@@ -175,10 +187,8 @@ def test_chatbot_pipeline_generate_poll_and_ffprobe_vertical_mp4(
                 ffprobe_exe,
                 "-v",
                 "error",
-                "-select_streams",
-                "v:0",
                 "-show_entries",
-                "stream=width,height,codec_name",
+                "stream=codec_type,codec_name,width,height",
                 "-of",
                 "json",
                 str(downloaded_mp4),
@@ -188,9 +198,10 @@ def test_chatbot_pipeline_generate_poll_and_ffprobe_vertical_mp4(
             check=True,
         )
         info = json.loads(probe.stdout)
-        stream = info["streams"][0]
-        assert stream["width"] == 1080
-        assert stream["height"] == 1920
+        v_streams = [s for s in info["streams"] if s.get("codec_type") == "video"]
+        a_streams = [s for s in info["streams"] if s.get("codec_type") == "audio"]
+        assert v_streams and v_streams[0]["width"] == 1080 and v_streams[0]["height"] == 1920
+        assert a_streams and a_streams[0]["codec_name"] == "aac"
     else:
         assert ffmpeg_exe, "Expected ffmpeg executable to probe output dimensions."
         probe_ff = subprocess.run(

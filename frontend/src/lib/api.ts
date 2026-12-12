@@ -6,9 +6,6 @@ const DEFAULT_API_BASE = (
     : rawDefaultApiBase
 ).replace(/\/+$/, "");
 
-const LEGACY_API_BASE_STORAGE_KEY = "reelfactory_api_base";
-const API_TOKEN_STORAGE_KEY = "reelfactory_api_token";
-
 export const API_BASE = DEFAULT_API_BASE;
 
 function _isLocalOrInsecureOnHttps(url: string): boolean {
@@ -31,14 +28,6 @@ function _isLocalOrInsecureOnHttps(url: string): boolean {
 }
 
 export function getApiBase(): string {
-  // Always discard any stale client-saved backend URL overrides so all users stay on the production endpoint.
-  if (typeof window !== "undefined") {
-    try {
-      window.localStorage.removeItem(LEGACY_API_BASE_STORAGE_KEY);
-    } catch {
-      // ignore storage errors
-    }
-  }
   if (_isLocalOrInsecureOnHttps(DEFAULT_API_BASE)) {
     return "";
   }
@@ -46,38 +35,22 @@ export function getApiBase(): string {
 }
 
 export function getApiToken(): string {
-  if (typeof window !== "undefined") {
-    try {
-      return window.localStorage.getItem(API_TOKEN_STORAGE_KEY)?.trim() || "";
-    } catch {
-      return "";
-    }
-  }
   return "";
 }
 
-export function setApiToken(token: string): void {
-  if (typeof window === "undefined") return;
-  const cleaned = token.trim();
-  if (cleaned) {
-    window.localStorage.setItem(API_TOKEN_STORAGE_KEY, cleaned);
-  } else {
-    window.localStorage.removeItem(API_TOKEN_STORAGE_KEY);
-  }
+export function setApiToken(_token: string): void {
+  // No-login workspace: session tokens are not stored in browser storage.
 }
 
 export function appendAuthQuery(url: string): string {
-  const token = getApiToken();
-  if (!token) return url;
-  const sep = url.includes("?") ? "&" : "?";
-  return `${url}${sep}token=${encodeURIComponent(token)}`;
+  return url;
 }
 
 export function mediaUrl(path?: string | null): string | null {
   if (!path) return null;
-  const full = path.startsWith("http://") || path.startsWith("https://") ? path : `${getApiBase()}${path}`;
-  if (full.includes("sig=")) return full;
-  return appendAuthQuery(full);
+  return path.startsWith("http://") || path.startsWith("https://")
+    ? path
+    : `${getApiBase()}${path}`;
 }
 
 export interface FreeTierNotice {
@@ -362,7 +335,6 @@ export const TOPIC_CATEGORIES = [
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
   const base = getApiBase();
-  const token = getApiToken();
   const maxRetries = 3;
   const timeoutMs = 90000;
   let res: Response | null = null;
@@ -379,7 +351,6 @@ async function request<T>(path: string, options?: RequestInit): Promise<T> {
           ...(options?.body instanceof FormData
             ? {}
             : { "Content-Type": "application/json" }),
-          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(options?.headers || {}),
         },
         cache: "no-store",
@@ -471,9 +442,11 @@ export interface ChatbotScriptData {
 
 export interface ChatbotGeneratePayload {
   prompt: string;
-  tone: "Engaging" | "Storytelling" | "Educational" | "Suspense";
+  topic?: string;
+  tone: "Viral Hook" | "Storytelling" | "Educational" | "Dramatic" | "Engaging" | "Suspense";
   duration_seconds: 15 | 30 | 60;
   voice_name: string;
+  voice?: string;
   voice_rate?: string;
   aspect_ratio?: "9:16" | "16:9" | "1:1";
   include_watermark?: boolean;
@@ -510,28 +483,30 @@ export interface ChatbotJobStatus {
   updated_at?: string | null;
 }
 
-export async function wakeUpServer(): Promise<void> {
+export async function wakeUpServer(): Promise<boolean> {
   const base = getApiBase();
   try {
     const controller = new AbortController();
     const timer =
       typeof window !== "undefined" ? window.setTimeout(() => controller.abort(), 15000) : null;
     try {
-      await fetch(`${base}/health`, {
+      const res = await fetch(`${base}/health`, {
         method: "GET",
         cache: "no-store",
         signal: controller.signal,
       });
+      return res.ok;
     } finally {
       if (timer !== null) window.clearTimeout(timer);
     }
   } catch {
-    // Silent warmup ping should never surface UI errors
+    return false;
   }
 }
 
 export const api = {
   wakeUpServer,
+  checkHealth: wakeUpServer,
   getSystemStatus: () => request<SystemStatus>("/system/status"),
   getOllamaHealth: () => request<OllamaHealth>("/system/ollama/health"),
   runCleanup: () => request<{ removed_temp_items: number }>("/system/cleanup", { method: "POST" }),
@@ -546,12 +521,10 @@ export const api = {
     onChunk: (token: string, model: string) => void
   ): Promise<void> => {
     const base = getApiBase();
-    const token = getApiToken();
     const res = await fetch(`${base}/api/ai/generate`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: JSON.stringify({ ...payload, stream: true }),
       cache: "no-store",

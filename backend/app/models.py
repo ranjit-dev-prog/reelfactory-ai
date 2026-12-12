@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 TOPIC_CATEGORIES = [
     "Artificial Intelligence",
@@ -501,14 +501,28 @@ class EditorTimelineOut(BaseModel):
 
 
 class ChatbotGenerateRequest(BaseModel):
-    prompt: str = Field(min_length=3, max_length=2000)
-    tone: Literal["Engaging", "Storytelling", "Educational", "Suspense"] = "Engaging"
+    prompt: str = Field(default="", max_length=2000)
+    topic: Optional[str] = Field(default=None, max_length=2000)
+    tone: str = Field(default="Viral Hook", max_length=40)
     duration_seconds: Literal[15, 30, 60] = 30
     voice_name: str = Field(default="en-US-AndrewNeural", max_length=80)
+    voice: Optional[str] = Field(default=None, max_length=80)
     voice_rate: str = Field(default="+0%", max_length=12)
     aspect_ratio: Literal["9:16", "16:9", "1:1"] = "9:16"
     include_watermark: bool = False
     music_track: str = Field(default="ambient_deep_space", max_length=60)
+
+    @model_validator(mode="after")
+    def _normalize_inputs(self) -> "ChatbotGenerateRequest":
+        text = (self.prompt or self.topic or "").strip()
+        if len(text) < 3:
+            raise ValueError("Please provide a topic or prompt of at least 3 characters.")
+        self.prompt = text
+        if self.voice and self.voice.strip():
+            self.voice_name = self.voice.strip()
+        if not self.tone or not self.tone.strip():
+            self.tone = "Viral Hook"
+        return self
 
 
 class ChatbotStageItem(BaseModel):

@@ -183,19 +183,14 @@ for (const routeFile of requiredRoutes) {
 const indexHtml = fs.readFileSync(path.join(SERVER_APP_DIR, "index.html"), "utf-8");
 const normalizedIndexHtml = indexHtml.replace(/<!--[\s\S]*?-->/g, "");
 for (const expectedText of [
-  "ReelFactory AI Chatbot",
-  "Dashboard",
-  "Scripts",
-  "Studio",
-  "History",
-  "Settings",
-  "Tone",
+  "REELFACTORY // STUDIO",
+  "New Chat",
   "Duration",
   "15s",
   "30s",
   "60s",
+  "Tone",
   "Voice",
-  "Speed",
 ]) {
   assert.ok(
     normalizedIndexHtml.includes(expectedText),
@@ -476,25 +471,32 @@ async function runBrowserChatbotE2E() {
         if (!el) return false;
         const txt = el.textContent || '';
         return (
-          txt.includes('1. Story & Script') &&
-          txt.includes('2. Voiceover & BGM') &&
-          txt.includes('3. Visual Clips & Subtitles') &&
-          txt.includes('4. Final 9:16 Render')
+          txt.includes('01 Story') &&
+          txt.includes('02 Voiceover') &&
+          txt.includes('03 Visual Clips') &&
+          txt.includes('04 9:16 Master Render')
         );
       })()`
     );
 
     assert.ok(sawHealthPing, "Expected silent wakeUpServer() ping to /health on page mount.");
 
-    // Wait for completed pipeline <audio>, <video>, and Download MP4 button
+    // Wait for completed pipeline <audio>, <video>, Download MP4, and zero localStorage persistence
     await waitEval(
       `Boolean(
         document.querySelector('audio') &&
         document.querySelector('video') &&
-        (document.body.innerText || '').includes('Download MP4')
+        (document.body.innerText || '').includes('Download MP4') &&
+        (document.body.innerText || '').includes('Regenerate')
       )`,
       15000
     );
+
+    const lsCount = await cdp.send("Runtime.evaluate", {
+      expression: "window.localStorage.length + window.sessionStorage.length",
+      returnByValue: true,
+    });
+    assert.equal(lsCount?.result?.value, 0, "Expected zero localStorage/sessionStorage persistence.");
 
     return true;
   } finally {

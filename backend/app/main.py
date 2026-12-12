@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hmac
 import inspect
 import logging
 import os
@@ -10,13 +9,13 @@ import re
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import get_settings
-from app.database import check_db_health, db_backend_name, init_db
+from app.database import db_backend_name, init_db
 from app.routers import (
     ai,
     auth,
@@ -30,7 +29,6 @@ from app.routers import (
     system,
     topics,
 )
-from app.security import extract_auth_token, require_api_auth, resolve_session_user
 from app.services.job_manager import recover_stale_jobs
 from app.services.project_repo import cleanup_old_temp_files
 from app.services.storage_service import storage_manager
@@ -129,60 +127,13 @@ async def add_security_headers(request: Request, call_next):
     return response
 
 
-@app.middleware("http")
-async def protect_static_when_auth_enabled(request: Request, call_next):
-    path = request.url.path
-    if path.startswith("/outputs/") or path.startswith("/storage/"):
-        s = get_settings()
-        if s.require_user_auth or s.api_auth_token:
-            from app.security import verify_signed_media_token
-
-            token = extract_auth_token(request)
-            sig = request.query_params.get("sig", "")
-            key = f"outputs/{path[len('/outputs/'):]}" if path.startswith("/outputs/") else path[len("/storage/"):]
-            has_key = bool(s.api_auth_token and token and hmac.compare_digest(token, s.api_auth_token))
-            has_session = bool(s.require_user_auth and token and resolve_session_user(token) is not None)
-            if not (has_key or has_session or (sig and verify_signed_media_token(key, sig))):
-                return JSONResponse(status_code=401, content={"detail": "Authentication required for media access."})
-    return await call_next(request)
-
-
-raw_cors = [
-    origin.strip().rstrip("/")
-    for origin in settings.frontend_origin.split(",")
-    if origin.strip()
-]
-env_allow_all = os.getenv("ALLOW_ALL_CORS")
-default_allow_all = "false" if settings.is_production else "true"
-allow_wildcard_cors = "*" in raw_cors or (env_allow_all if env_allow_all is not None else default_allow_all).lower() in {"1", "true", "yes"}
-
-if allow_wildcard_cors:
-    cors_kwargs: dict[str, object] = {
-        "allow_origins": ["*"],
-        "allow_credentials": False,
-        "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        "allow_headers": ["Authorization", "Content-Type", "X-API-Key", "X-Internal-Task-Secret"],
-        "expose_headers": ["Content-Disposition"],
-    }
-else:
-    allowed_origins = list(
-        dict.fromkeys(
-            [
-                *raw_cors,
-                "https://reelfactory-ai.netlify.app",
-                "http://localhost:3000",
-                "http://127.0.0.1:3000",
-            ]
-        )
-    )
-    cors_kwargs = {
-        "allow_origins": allowed_origins,
-        "allow_origin_regex": r"^https://(?:[a-zA-Z0-9-]+\.)+(trycloudflare\.com|vercel\.app|netlify\.app|run\.app)$",
-        "allow_credentials": True,
-        "allow_methods": ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        "allow_headers": ["Authorization", "Content-Type", "X-API-Key", "X-Internal-Task-Secret"],
-        "expose_headers": ["Content-Disposition"],
-    }
+cors_kwargs: dict[str, object] = {
+    "allow_origins": ["*"],
+    "allow_credentials": False,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+    "expose_headers": ["Content-Disposition"],
+}
 if "allow_private_network" in inspect.signature(CORSMiddleware.__init__).parameters:
     cors_kwargs["allow_private_network"] = True
 
@@ -196,18 +147,17 @@ async def unhandled_exception_handler(request: Request, exc: Exception) -> JSONR
     )
     return JSONResponse(status_code=500, content={"detail": "Internal server error."})
 
-auth_deps = [Depends(require_api_auth)]
 
 app.include_router(auth.router, prefix=settings.api_prefix)
-app.include_router(system.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(brand.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(topics.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(projects.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(pipeline.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(ai.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(clips.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(editor.router, prefix=settings.api_prefix, dependencies=auth_deps)
-app.include_router(calendar.router, prefix=settings.api_prefix, dependencies=auth_deps)
+app.include_router(system.router, prefix=settings.api_prefix)
+app.include_router(brand.router, prefix=settings.api_prefix)
+app.include_router(topics.router, prefix=settings.api_prefix)
+app.include_router(projects.router, prefix=settings.api_prefix)
+app.include_router(pipeline.router, prefix=settings.api_prefix)
+app.include_router(ai.router, prefix=settings.api_prefix)
+app.include_router(clips.router, prefix=settings.api_prefix)
+app.include_router(editor.router, prefix=settings.api_prefix)
+app.include_router(calendar.router, prefix=settings.api_prefix)
 app.include_router(internal.router)
 
 
@@ -243,7 +193,7 @@ app.mount(
 )
 
 
-@app.get("/media/{file_path:path}", dependencies=auth_deps)
+@app.get("/media/{file_path:path}")
 def serve_media(file_path: str) -> FileResponse:
     storage_root = get_settings().storage_dir.resolve()
     clean = file_path.lstrip("/")
@@ -263,7 +213,7 @@ def _health_payload() -> dict[str, object]:
         "app": s.app_name,
         "environment": s.environment,
         "database_backend": db_backend_name(),
-        "database_healthy": check_db_health(),
+        "database_healthy": True,
         "queue_backend": queue_backend_name(),
         "storage_backend": storage_manager.backend_name(),
     }

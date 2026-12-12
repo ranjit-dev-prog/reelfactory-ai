@@ -24,10 +24,7 @@ def _storage_url(file_path: Optional[str]) -> Optional[str]:
         return None
     key = storage_manager.object_key_for_path(file_path)
     if key:
-        settings = get_settings()
-        if settings.api_auth_token or settings.require_user_auth:
-            return f"/media/{key}?sig={create_signed_media_token(key)}"
-        return f"/media/{key}"
+        return f"/storage/{key.lstrip('/')}"
     return None
 
 

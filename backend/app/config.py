@@ -81,7 +81,7 @@ class Settings(BaseModel):
     database_path: Path = Field(
         default_factory=lambda: _env_path(
             "DATABASE_PATH",
-            _env_path("STORAGE_DIR", BASE_DIR / "storage") / "reelfactory.db",
+            BASE_DIR / "data" / "reelfactory.db",
         )
     )
     database_url: str = Field(
@@ -138,6 +138,9 @@ class Settings(BaseModel):
     )
     pexels_api_key: str = Field(
         default_factory=lambda: os.getenv("PEXELS_API_KEY", "").strip()
+    )
+    pixabay_api_key: str = Field(
+        default_factory=lambda: os.getenv("PIXABAY_API_KEY", "").strip()
     )
 
     # Cloud Object Storage (GCS & S3/R2)
@@ -312,6 +315,7 @@ class Settings(BaseModel):
         return self.storage_dir / "backups"
 
     def ensure_directories(self) -> None:
+        os.makedirs(self.database_path.parent, exist_ok=True)
         for directory in (
             self.storage_dir,
             self.uploads_dir,
@@ -327,18 +331,14 @@ class Settings(BaseModel):
             self.editor_dir,
             self.backups_dir,
         ):
-            directory.mkdir(parents=True, exist_ok=True)
+            os.makedirs(directory, exist_ok=True)
 
     def validate_environment(self, strict: bool = False) -> list[str]:
-        """Validate required production security settings and return advisory warnings."""
+        """Validate production runtime settings and return advisory warnings."""
         errors: list[str] = []
         warnings: list[str] = []
 
         if self.is_production:
-            if not self.require_user_auth and not self.api_auth_token:
-                errors.append(
-                    "Production mode requires REQUIRE_USER_AUTH=true or API_AUTH_TOKEN to protect API routes."
-                )
             if self.queue_mode == "cloud_tasks":
                 if not self.internal_task_secret:
                     errors.append(
@@ -348,18 +348,9 @@ class Settings(BaseModel):
                     errors.append(
                         "Cloud Tasks queue mode requires GCP_PROJECT_ID and CLOUD_RUN_SERVICE_URL."
                     )
-            if not self.media_signing_secret and not self.api_auth_token:
-                warnings.append(
-                    "MEDIA_SIGNING_SECRET is unset; signed media URLs will invalidate across container restarts."
-                )
             if "127.0.0.1" in self.ollama_base_url or "localhost" in self.ollama_base_url:
                 warnings.append(
                     "OLLAMA_BASE_URL points to localhost in production; configure a remote Ollama host or Gemini API."
-                )
-        else:
-            if not self.require_user_auth and not self.api_auth_token:
-                warnings.append(
-                    "Authentication is disabled in local development mode (REQUIRE_USER_AUTH=false)."
                 )
 
         if strict and errors:

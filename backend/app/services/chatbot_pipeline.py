@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import shutil
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -19,7 +20,6 @@ from app.models import (
     ChatbotSceneOut,
     ChatbotStageItem,
 )
-from app.security import create_signed_media_token
 from app.services.script_service import generate_script
 from app.services.storage_service import storage_manager
 from app.services.subtitle_service import generate_subtitles
@@ -67,10 +67,9 @@ def _set_stage_state(
 
 
 def _resolve_client_media_url(file_path: str | Path | None) -> Optional[str]:
-    """Return a playable URL (GCS signed/public, signed /media, or static /outputs /storage)."""
+    """Return a public playable URL via remote storage or FastAPI /storage static mount."""
     if not file_path:
         return None
-    settings = get_settings()
     if storage_manager.is_remote_configured():
         remote_url = storage_manager.get_access_url(file_path)
         if remote_url and remote_url.startswith("http"):
@@ -80,13 +79,6 @@ def _resolve_client_media_url(file_path: str | Path | None) -> Optional[str]:
     if not rel_key:
         return None
     clean_key = rel_key.lstrip("/")
-
-    if settings.require_user_auth or settings.api_auth_token:
-        sig = create_signed_media_token(clean_key, ttl_seconds=3600)
-        return f"/media/{clean_key}?sig={sig}"
-
-    if clean_key.startswith("outputs/"):
-        return f"/outputs/{clean_key[len('outputs/'):]}"
     return f"/storage/{clean_key}"
 
 
@@ -139,8 +131,18 @@ def _detect_category(prompt: str) -> str:
     return "Future Technology"
 
 
+_VOICE_PRESET_MAP: dict[str, str] = {
+    "male deep": "en-US-AndrewNeural",
+    "female crisp": "en-US-AriaNeural",
+    "narrator": "en-GB-RyanNeural",
+}
+
+
 def _normalize_voice(voice_name: str) -> str:
     cleaned = voice_name.strip()
+    mapped = _VOICE_PRESET_MAP.get(cleaned.lower())
+    if mapped:
+        return mapped
     if any(v.get("id") == cleaned for v in CURATED_VOICES):
         return cleaned
     return cleaned or CURATED_VOICES[0]["id"]
@@ -536,8 +538,12 @@ async def _run_chatbot_pipeline_async(
         )
 
         video_path = Path(render_res["video_path"])
+        job_mp4_path = settings.outputs_dir / f"{job_id}.mp4"
+        if video_path.resolve() != job_mp4_path.resolve():
+            shutil.copy2(video_path, job_mp4_path)
+            storage_manager.upload_file(job_mp4_path, f"outputs/{job_id}.mp4", "video/mp4")
         thumb_path = Path(render_res["thumbnail_path"])
-        video_url = _resolve_client_media_url(video_path)
+        video_url = _resolve_client_media_url(job_mp4_path)
         thumbnail_url = _resolve_client_media_url(thumb_path)
 
         state["video_url"] = video_url
@@ -556,7 +562,7 @@ async def _run_chatbot_pipeline_async(
                 WHERE id = ?
                 """,
                 (
-                    str(video_path),
+                    str(job_mp4_path),
                     str(thumb_path),
                     float(render_res["duration_sec"]),
                     "completed",

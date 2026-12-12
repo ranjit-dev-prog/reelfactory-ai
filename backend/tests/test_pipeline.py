@@ -214,29 +214,16 @@ def test_migrations_backup_auth_and_ollama_strict_model(
     assert _resolve_ollama_model_exact("qwen2.5:3b", ["llama3.2:3b", "qwen2.5:3b"]) == "qwen2.5:3b"
     assert _resolve_ollama_model_exact("qwen2.5:3b", ["llama3.2:3b"]) is None
 
-    # 4. Verify optional Bearer API_AUTH_TOKEN enforcement
-    monkeypatch.setenv("API_AUTH_TOKEN", "secret-test-token")
-    get_settings.cache_clear()
-    try:
-        assert test_client.get("/health").status_code == 200
-        assert test_client.get("/api/projects").status_code == 401
-        assert (
-            test_client.get(
-                "/api/projects",
-                headers={"Authorization": "Bearer wrong-token"},
-            ).status_code
-            == 401
-        )
-        assert (
-            test_client.get(
-                "/api/projects",
-                headers={"Authorization": "Bearer secret-test-token"},
-            ).status_code
-            == 200
-        )
-    finally:
-        monkeypatch.delenv("API_AUTH_TOKEN", raising=False)
-        get_settings.cache_clear()
+    # 4. Verify open no-login workspace access & fast /health
+    import time
+
+    t_h0 = time.monotonic()
+    h_res = test_client.get("/health")
+    assert h_res.status_code == 200
+    assert (time.monotonic() - t_h0) < 0.25
+    assert test_client.get("/api/projects").status_code == 200
+    assert test_client.get("/api/topics").status_code == 200
+    assert test_client.get("/api/clips").status_code == 200
 
     # 5. Verify Ollama health & AI provider capability matrix (honest disabled states)
     oh = test_client.get("/api/ai/ollama/health")

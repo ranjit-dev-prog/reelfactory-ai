@@ -477,7 +477,8 @@ def _apply_migrations(conn: Any) -> None:
 
 
 def init_db() -> None:
-    """Create tables, apply pending schema migrations, and seed default brand settings."""
+    """Create directories, tables, apply pending migrations, and seed default brand settings."""
+    get_settings().ensure_directories()
     with db_session() as conn:
         # Fast path on warm/migrated cloud PostgreSQL: skip redundant DDL when latest migration is applied
         try:

@@ -13,7 +13,7 @@ const config: Config = {
         obsidian: "rgb(var(--bg-canvas) / <alpha-value>)",
         panel: "rgb(var(--bg-surface) / <alpha-value>)",
         panelBorder: "rgb(var(--border-subtle) / <alpha-value>)",
-        accent: "#0EA5E9",
+        accent: "#FFFFFF",
       },
       fontFamily: {
         sans: ['"Inter"', "ui-sans-serif", "system-ui", "-apple-system", '"Segoe UI"', "sans-serif"],

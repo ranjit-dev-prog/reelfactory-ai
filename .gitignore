@@ -22,6 +22,7 @@ frontend/next-env.d.ts
 
 # Runtime storage (SQLite DB, uploads, intermediates, rendered MP4s, logs)
 backend/storage/
+backend/data/
 *.db
 *.sqlite
 *.sqlite3

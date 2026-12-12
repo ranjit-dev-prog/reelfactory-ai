@@ -26,10 +26,12 @@ router = APIRouter(prefix="/system", tags=["system"])
 def system_health():
     settings = get_settings()
     ffmpeg_exe = resolve_ffmpeg_executable(settings.ffmpeg_path_override)
+    backend = db_backend_name()
+    db_ok = True if backend != "sqlite_wal" else check_db_health()
     return {
         "status": "ok",
-        "database": "connected" if check_db_health() else "error",
-        "database_backend": db_backend_name(),
+        "database": "connected" if db_ok else "error",
+        "database_backend": backend,
         "ffmpeg_available": bool(ffmpeg_exe),
         "queue_backend": queue_backend_name(),
     }

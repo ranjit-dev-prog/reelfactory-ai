@@ -167,7 +167,12 @@ async def generate_script(
     tone_notes: Optional[str] = None,
 ) -> ScriptStructure:
     settings = get_settings()
-    word_budget = int(target_duration_sec * 2.45)
+    word_budget = max(28, int(target_duration_sec * 2.45))
+    hook_words = max(6, round(word_budget * 0.14))
+    intro_words = max(8, round(word_budget * 0.18))
+    body_words = max(14, round(word_budget * 0.44))
+    ending_words = max(6, round(word_budget * 0.12))
+    cta_words = max(5, round(word_budget * 0.12))
 
     system_instruction = (
         "You are a senior short-form documentary writer for Curiosity.exe. "
@@ -178,15 +183,15 @@ async def generate_script(
     )
     prompt = f"""Write an original vertical short-video script about: "{topic_title}"
 Category: {category}
-Target spoken duration: {target_duration_sec} seconds (approximately {word_budget} total spoken words across all 5 parts).
+Target spoken duration: {target_duration_sec} seconds (strictly ~{word_budget} total spoken words across all 5 parts).
 {f'Additional tone/focus notes: {tone_notes}' if tone_notes else ''}
 
-Required 5-part structure:
-1. "hook_3s": First 3 seconds (8-12 words). An immediate, natural curiosity hook.
-2. "intro_5s": Next 5 seconds (12-18 words). Clearly introduce the subject.
-3. "main_body": Main explanation (45-65 words). Interesting, concrete, easy-to-follow explanation without jargon overload.
-4. "ending": Memorable conclusion (10-18 words).
-5. "cta": Natural call to action ending with "{cta_text}" (8-15 words).
+Required 5-part structure (respect the word counts strictly):
+1. "hook_3s": Immediate curiosity hook (~{hook_words} words).
+2. "intro_5s": Clear setup (~{intro_words} words).
+3. "main_body": Core concrete explanation (~{body_words} words).
+4. "ending": Memorable conclusion (~{ending_words} words).
+5. "cta": Natural call to action (~{cta_words} words).
 
 Also include:
 - "title": Engaging, clickable short-form Reel title (max 80 chars).
